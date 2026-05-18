@@ -667,4 +667,4 @@ if __name__ == '__main__':
     server_host = os.getenv('SERVER_HOST', '0.0.0.0:5000')
     host, port = server_host.split(':') if ':' in server_host else ('0.0.0.0', 5000)
 
-    app.run(host=host, port=int(port), debug=True)
+    app.run(host=host, port=int(port), debug=False)
