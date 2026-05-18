@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>合规检查访谈</title>
+    <link rel="stylesheet" href="/static/interview.css">
+    <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+    <div id="app" class="app">
+        <div v-if="!loaded" class="loading">
+            <div class="spinner"></div>
+            <p>加载中...</p>
+        </div>
+        
+        <div v-else-if="error" class="error">
+            <p>{{ error }}</p>
+            <button @click="loadData" class="btn-primary">重试</button>
+        </div>
+        
+        <div v-else class="form-container">
+            <div class="header">
+                <h1>📋 合规检查访谈</h1>
+                <p class="subtitle">{{ businessMode }} - {{ businessType }}</p>
+            </div>
+            
+            <div class="progress-bar">
+                <div class="progress-fill" :style="{ width: progress + '%' }"></div>
+            </div>
+            <p class="progress-text">已完成 {{ answeredCount }}/{{ totalQuestions }}</p>
+            
+            <form @submit.prevent="submitInterview" class="interview-form">
+                <div class="section">
+                    <h2>📝 访谈记录</h2>
+                    <div v-for="(item, index) in interviewQuestions" :key="'q_' + index" class="question-item">
+                        <label class="question-label">
+                            <span class="question-num">Q{{ index + 1 }}</span>
+                            {{ item.question || item }}
+                        </label>
+                        <textarea 
+                            v-model="interviewAnswers[index]"
+                            class="answer-input"
+                            :placeholder="'请输入您的回答...'"
+                            rows="4"
+                        ></textarea>
+                    </div>
+                </div>
+                
+                <div class="section">
+                    <h2>📁 文件收集</h2>
+                    <div v-for="(item, index) in documentList" :key="'d_' + index" class="doc-item">
+                        <label class="doc-label">
+                            <span class="doc-num">📄 {{ index + 1 }}</span>
+                            {{ item.document_name || item.document || item }}
+                        </label>
+                        <textarea 
+                            v-model="documentAnswers[index]"
+                            class="doc-input"
+                            :placeholder="'请提供该文件的摘要信息...'"
+                            rows="3"
+                        ></textarea>
+                    </div>
+                </div>
+                
+                <div class="button-group">
+                    <button type="submit" class="btn-primary" :disabled="submitting">
+                        {{ submitting ? '⏳ 提交中...' : '✅ 提交访谈记录' }}
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, onMounted } = Vue;
+
+        createApp({
+            setup() {
+                const checkId = '{{ check_id }}';
+                const businessMode = '{{ business_mode }}';
+                const businessType = '{{ business_type }}';
+                
+                const loaded = ref(false);
+                const error = ref('');
+                const submitting = ref(false);
+                
+                const interviewQuestions = ref([]);
+                const documentList = ref([]);
+                const interviewAnswers = ref([]);
+                const documentAnswers = ref([]);
+                
+                const totalQuestions = computed(() => 
+                    interviewQuestions.value.length + documentList.value.length
+                );
+                
+                const answeredCount = computed(() => {
+                    let count = 0;
+                    interviewAnswers.value.forEach(a => { if (a) count++; });
+                    documentAnswers.value.forEach(a => { if (a) count++; });
+                    return count;
+                });
+                
+                const progress = computed(() => 
+                    totalQuestions.value > 0 ? (answeredCount.value / totalQuestions.value) * 100 : 0
+                );
+
+                const loadData = async () => {
+                    try {
+                        loaded.value = false;
+                        error.value = '';
+                        
+                        const response = await axios.get(`/api/check/${checkId}`);
+                        const data = response.data;
+                        
+                        if (data.success) {
+                            const checklist = data.checklist || {};
+                            interviewQuestions.value = checklist.interview_checklist || [];
+                            documentList.value = checklist.document_checklist || [];
+                            
+                            interviewAnswers.value = new Array(interviewQuestions.value.length).fill('');
+                            documentAnswers.value = new Array(documentList.value.length).fill('');
+                            
+                            if (data.interview_records) {
+                                data.interview_records.forEach((record, index) => {
+                                    if (record.answer) {
+                                        interviewAnswers.value[index] = record.answer;
+                                    }
+                                });
+                            }
+                            
+                            if (data.document_summaries) {
+                                data.document_summaries.forEach((record, index) => {
+                                    if (record.summary) {
+                                        documentAnswers.value[index] = record.summary;
+                                    }
+                                });
+                            }
+                            
+                            loaded.value = true;
+                        } else {
+                            error.value = data.message || '加载失败';
+                        }
+                    } catch (e) {
+                        console.error(e);
+                        error.value = '加载失败，请重试';
+                    }
+                };
+
+                const submitInterview = async () => {
+                    if (confirm('确定要提交访谈记录吗？')) {
+                        submitting.value = true;
+                        try {
+                            await axios.post(`/api/check/${checkId}/submit`, {
+                                interview_answers: interviewAnswers.value,
+                                document_answers: documentAnswers.value
+                            });
+                            alert('提交成功！');
+                            window.close();
+                        } catch (e) {
+                            alert('提交失败，请重试');
+                        } finally {
+                            submitting.value = false;
+                        }
+                    }
+                };
+
+                onMounted(() => {
+                    loadData();
+                });
+
+                return {
+                    checkId,
+                    businessMode,
+                    businessType,
+                    loaded,
+                    error,
+                    submitting,
+                    interviewQuestions,
+                    documentList,
+                    interviewAnswers,
+                    documentAnswers,
+                    totalQuestions,
+                    answeredCount,
+                    progress,
+                    loadData,
+                    submitInterview
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
