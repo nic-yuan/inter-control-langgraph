@@ -465,13 +465,23 @@ REMEDIATION_PLAYBOOK = {
                    "合规 / 内审 / 审计委员会", 45, "满足《基本规范》第41条反舞弊机制要求"),
 }
 
+# 缺陷级专属整改模板（2026-10-12 修复：同领域多个缺陷此前共用同一领域模板，
+# 导致 M04 不相容职务与 M05 外汇合规的整改建议文案完全重复）
+DEFECT_SPECIFIC_REMEDIATION: Dict[str, tuple] = {
+    "跨境收款未做外汇合规核对，存在汇率与申报风险": (
+        "建立跨境收付款外汇合规核对流程：收款与报关/物流单据逐笔核对一致；"
+        "外汇收入按申报口径归集并按期申报；汇率折算与汇兑损益月度核算；大额外汇收付双人复核",
+        "财务负责人", 15, "消除申报口径不一致与汇率敞口失控风险，满足外汇及税务合规要求"),
+}
+
 
 def build_remediation(defects: List[Dict[str, Any]], case: Dict[str, Any]) -> List[Dict[str, Any]]:
     as_of = _as_of(case)
     measures = []
     for i, d in enumerate(defects, 1):
         area = d.get("area", "通用")
-        template = REMEDIATION_PLAYBOOK.get(area)
+        # 优先匹配缺陷级专属模板，再回退领域模板
+        template = DEFECT_SPECIFIC_REMEDIATION.get(d.get("description", "")) or REMEDIATION_PLAYBOOK.get(area)
         if template:
             measure, responsible, days, objective = template
         else:

@@ -39,6 +39,11 @@ specialist_report(S7)  # 含政策雷达主动提示
 
 ## 2. 运行方式
 
+> **Windows 一键脚本（2026-10-12 新增）**：
+> - `scripts\setup.bat` —— 创建 .venv + 装依赖（首次运行一次即可）
+> - `scripts\run_demo.bat` —— 离线确定性演示（方式 A 的双击版）
+> - `scripts\start_web.bat` —— 启动 Web 三栏工作台（方式 C 的双击版）
+
 ### A. 离线确定性演示（无需 LLM、无需 LangGraph）
 ```bash
 cd agent

@@ -11,6 +11,37 @@
 """
 
 from typing import Dict, List, Any
+import os
+
+# ── 数据新鲜度管理（2026-10-12 新增）─────────────────────────────
+# LAST_REVIEWED：人工最后一次核对下方政策库的日期。
+# 展示层会把它打在每份政策待办上——超过 POLICY_STALE_DAYS 天未核对，
+# 输出会带「数据已过期」警示，避免拿旧政策当最新规则演示/交付。
+# 维护方式：每次人工核对后更新这里，或设置环境变量 POLICY_RADAR_LAST_REVIEWED=YYYY-MM-DD。
+LAST_REVIEWED: str = os.environ.get("POLICY_RADAR_LAST_REVIEWED", "2026-07-13")
+POLICY_STALE_DAYS: int = int(os.environ.get("POLICY_RADAR_STALE_DAYS", "60"))
+
+
+def _days_since_reviewed() -> int:
+    """返回距最后核对日期的天数；解析失败返回 -1。"""
+    from datetime import date
+    try:
+        y, m, d = (int(x) for x in LAST_REVIEWED.split("-"))
+        return (date.today() - date(y, m, d)).days
+    except Exception:
+        return -1
+
+
+def freshness_notice() -> str:
+    """根据数据新鲜度返回警示语（供输出层拼接到政策待办末尾）。"""
+    days = _days_since_reviewed()
+    if days < 0:
+        return "⚠️ 政策库核对日期无法解析，请先设置 POLICY_RADAR_LAST_REVIEWED。"
+    if days > POLICY_STALE_DAYS:
+        return (f"⚠️ 政策库已 {days} 天未人工核对（最后核对：{LAST_REVIEWED}），"
+                f"内容可能过期，正式使用前请逐条核实官方最新规则。")
+    return f"政策库最后人工核对：{LAST_REVIEWED}（{days} 天前）。"
+
 
 # 近期政策/平台规则变更知识库（持续维护，需以官方最新为准）
 # 生效中的政策标注"生效中"，新政策标注预计截止日期
@@ -217,4 +248,5 @@ def format_alerts(alerts: List[Dict[str, Any]]) -> str:
         lines.append(f"  依据：{a['basis']} ｜ 核实：{a['verify_source']}")
         lines.append("")
     lines.append("注：以上为政策追踪提醒，重大合规动作请以官方最新规则为准。")
+    lines.append(freshness_notice())
     return "\n".join(lines)
