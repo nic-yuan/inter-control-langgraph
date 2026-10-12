@@ -1,152 +1,148 @@
-"""
-演示完整的合规检查工作流，并导出数据
+&quot;&quot;&quot;
+演示：内控专项检查 Agent（新一代 S0-S8 管道）
 
-支持两种模式：
-1. CLI 交互模式 - 允许用户输入真实的访谈记录
-2. 模拟模式 - 使用 LLM 生成模拟数据
-"""
+快速体验两种模式：
+1. 从零建制度 — 模拟一家完全没有内控的跨境商家
+2. 已有制度整改 — 模拟一家有制度但存在缺陷的物流公司
 
+用法：
+  cd agent && PYTHONPATH=. python demo.py
+&quot;&quot;&quot;
+
+import os
 import sys
-sys.path.insert(0, '.')
 
-import argparse
-from src.graph.workflow import run_compliance_check
-from src.utils.export import export_all_formats
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from src.graph.specialist_workflow import run_specialist_graph
+from src.ic_specialist import templates as T
+from src.policy_radar import format_alerts
 
 
-def demo(collector_type="simulate", business_type="采购管理", use_conditional=True):
-    """
-    演示完整的合规检查工作流
+# 样例 1：完全没有内控制度的跨境 Temu 半托管商家
+SCRATCH_CASE = {
+    &quot;company&quot;: &quot;星海跨境贸易（深圳）有限公司&quot;,
+    &quot;business_type&quot;: &quot;跨境-Temu半托管合规&quot;,
+    &quot;platforms&quot;: [&quot;Temu&quot;],
+    &quot;markets&quot;: [&quot;美国&quot;, &quot;欧洲&quot;],
+    &quot;has_existing_system&quot;: False,
+    &quot;as_of&quot;: &quot;2026-07-13&quot;,
+    &quot;questionnaire&quot;: {
+        &quot;supplier_qualification&quot;: &quot;无独立准入评审，采购经理直接定&quot;,
+        &quot;segregation_of_duties&quot;: &quot;否&quot;,
+        &quot;vat_registration&quot;: &quot;未注册目的国 VAT&quot;,
+        &quot;refund_second_check&quot;: &quot;否&quot;,
+        &quot;cross_border_fx_compliance&quot;: &quot;未做外汇合规核对&quot;,
+        &quot;platform_sla_monitor&quot;: &quot;否&quot;,
+        &quot;ip_screening&quot;: &quot;否&quot;,
+        &quot;data_security_control&quot;: &quot;否&quot;,
+    },
+}
 
-    Args:
-        collector_type: 收集器类型 ('simulate' 或 'cli')
-        business_type: 业务类型
-        use_conditional: 是否使用条件分支工作流
-    """
 
-    print("\n" + "="*70)
-    print("演示：阿里巴巴内部控制 - 合规检查系统")
-    print("="*70 + "\n")
+# 样例 2：有制度但存在职责分离缺陷的物流公司
+EXISTING_CASE = {
+    &quot;company&quot;: &quot;迅达物流有限公司&quot;,
+    &quot;business_type&quot;: &quot;物流管理&quot;,
+    &quot;platforms&quot;: [],
+    &quot;markets&quot;: [&quot;中国&quot;],
+    &quot;has_existing_system&quot;: True,
+    &quot;as_of&quot;: &quot;2026-07-13&quot;,
+    &quot;questionnaire&quot;: {
+        &quot;segregation_of_duties&quot;: &quot;否&quot;,
+        &quot;supplier_qualification&quot;: &quot;有准入评审但未年审&quot;,
+    },
+    &quot;remediation_evidence&quot;: {&quot;M01&quot;: &quot;已上线跨部门评审机制&quot;},
+}
 
-    print(f"📋 业务类型: {business_type}")
-    print(f"🔍 收集模式: {collector_type}")
-    print(f"🔧 工作流模式: {'条件分支' if use_conditional else '线性'}")
-    print("-"*70 + "\n")
 
-    # 运行合规检查
-    result = run_compliance_check(
-        business_type=business_type,
-        check_id="DEMO_001",
-        use_conditional=use_conditional,
-        collector_name=collector_type,
-        save_to_db=True
-    )
+def run_demo(name, case, use_llm=False):
+    print(&quot;=&quot; * 70)
+    print(f&quot;演示：{name}&quot;)
+    print(&quot;=&quot; * 70)
 
-    # 输出结果摘要
-    print("\n" + "="*70)
-    print("检查结果摘要")
-    print("="*70)
+    out = run_specialist_graph(case, hitl=False, use_llm=use_llm)
+    s = out[&quot;summary&quot;]
+    docs = out[&quot;docs&quot;]
 
-    print(f"\n检查ID: {result.get('check_id')}")
-    print(f"业务类型: {result.get('business_type')}")
+    print(f&quot;\n被检查单位：{s['company']}&quot;)
+    print(f&quot;业务类型：{case['business_type']}&quot;)
+    print(f&quot;控制发现：{s['findings']} 项&quot;)
+    print(f&quot;缺陷认定：重大 {s['major']} / 重要 {s['important']} / 一般 {s['general']}&quot;)
+    print(f&quot;整改验证：{s['verification_closed']}/{s['verification_total']} 已闭环&quot;)
+    print(f&quot;建制度：{'是（S8）' if s['ic_built'] else '否'}&quot;)
+    print(f&quot;政策雷达：{s['policy_count']} 条待办&quot;)
+    print(f&quot;产出物：{' '.join(sorted(docs.keys()))}&quot;)
 
-    risk_assessment = result.get('risk_assessment')
-    if risk_assessment:
-        risk_level = risk_assessment.get('risk_level', '未知')
-        risk_level_icon = "🔴" if risk_level == "高" else "🟡" if risk_level == "中" else "🟢"
-        print(f"风险等级: {risk_level_icon} {risk_level}")
-        print(f"风险概率: {risk_assessment.get('probability', 0):.0%}")
-        print(f"风险敞口: {risk_assessment.get('exposure', '未知')}")
-        risk_details = risk_assessment.get('details', [])
-        print(f"风险点数量: {len(risk_details)}")
-        if risk_details:
-            print("\n风险点:")
-            for i, risk in enumerate(risk_details[:3], 1):
-                print(f"  {i}. {risk}")
-            if len(risk_details) > 3:
-                print(f"  ... 还有 {len(risk_details) - 3} 个风险点")
-    else:
-        print("风险等级: 未评估")
+    # 保存到 output/
+    out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), &quot;output&quot;)
+    os.makedirs(out_dir, exist_ok=True)
 
-    rectification_measures = result.get('rectification_measures', [])
-    print(f"\n整改措施数量: {len(rectification_measures)}")
-    if rectification_measures:
-        print("\n整改措施:")
-        for i, measure in enumerate(rectification_measures[:3], 1):
-            print(f"  {i}. {measure}")
-        if len(rectification_measures) > 3:
-            print(f"  ... 还有 {len(rectification_measures) - 3} 个措施")
+    if &quot;scope&quot; in docs:
+        path = os.path.join(out_dir, &quot;01_检查方案_S0.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;scope&quot;])
+        print(f&quot;  已生成：检查方案&quot;)
 
-    print(f"整改状态: {result.get('rectification_status')}")
+    if &quot;defect_table&quot; in docs:
+        path = os.path.join(out_dir, &quot;02_缺陷认定表_S4.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;defect_table&quot;])
+        print(f&quot;  已生成：缺陷认定表&quot;)
 
-    final_report = result.get('final_report')
-    if final_report:
-        print(f"\n最终报告长度: {len(final_report)} 字符")
-        print("\n最终报告预览（前 500 字符）:")
-        print("-"*70)
-        print(final_report[:500])
-        print("-"*70)
-        print("...\n")
+    if &quot;remediation&quot; in docs:
+        path = os.path.join(out_dir, &quot;03_整改建议书_S5.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;remediation&quot;])
+        print(f&quot;  已生成：整改建议书&quot;)
 
-    # 导出数据
-    print("\n" + "="*70)
-    print("导出检查结果")
-    print("="*70)
+    if &quot;verification&quot; in docs:
+        path = os.path.join(out_dir, &quot;04_整改验证报告_S6.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;verification&quot;])
+        print(f&quot;  已生成：整改验证报告&quot;)
 
-    export_results = export_all_formats(result, "data")
+    if &quot;report&quot; in docs:
+        path = os.path.join(out_dir, &quot;05_专项检查报告_S7.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;report&quot;])
+        print(f&quot;  已生成：专项检查报告&quot;)
 
-    print("\n生成的文件:")
-    for format_type, filepath in export_results.items():
-        if filepath:
-            print(f"  ✅ {format_type.upper()}: {filepath}")
+    if &quot;ic_system&quot; in docs:
+        path = os.path.join(out_dir, &quot;06_内部控制系统制度_S8.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;ic_system&quot;])
+        print(f&quot;  已生成：内控制度&quot;)
 
-    print("\n" + "="*70)
-    print("演示完成！")
-    print("="*70 + "\n")
+    if &quot;policy&quot; in docs:
+        path = os.path.join(out_dir, &quot;07_政策雷达待办.md&quot;)
+        with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+            f.write(docs[&quot;policy&quot;])
+        print(f&quot;  已生成：政策雷达待办&quot;)
 
-    print("💡 提示:")
-    print("  - 运行 'streamlit run streamlit_app.py' 启动 Web 界面")
-    print("  - 使用 --collector=cli 进行真实的交互收集")
-    print("  - 查看 data/ 目录下的导出文件")
     print()
 
-    return result, export_results
+    return out
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="合规检查系统演示")
-    parser.add_argument(
-        "--collector",
-        type=str,
-        default="simulate",
-        choices=["simulate", "cli"],
-        help="信息收集方式: simulate (模拟) 或 cli (交互)"
-    )
-    parser.add_argument(
-        "--business",
-        type=str,
-        default="采购管理",
-        help="业务类型，例如: 采购管理、供应商管理等"
-    )
-    parser.add_argument(
-        "--simple",
-        action="store_true",
-        help="使用简单线性工作流（而非条件分支）"
-    )
+if __name__ == &quot;__main__&quot;:
+    import argparse
 
+    parser = argparse.ArgumentParser(description=&quot;内控专项检查 Agent 演示&quot;)
+    parser.add_argument(&quot;--llm&quot;, action=&quot;store_true&quot;, help=&quot;启用 LLM 增强（白话解读+报告润色，需 DeepSeek key）&quot;)
     args = parser.parse_args()
 
-    try:
-        demo(
-            collector_type=args.collector,
-            business_type=args.business,
-            use_conditional=not args.simple
-        )
-    except KeyboardInterrupt:
-        print("\n\n⏹  用户中断")
-        sys.exit(0)
-    except Exception as e:
-        print(f"\n\n❌ 错误: {e}")
-        import traceback
-        traceback.print_exc()
-        sys.exit(1)
+    # 演示 1：从零建制度
+    run_demo(&quot;从零建制度 — Temu 跨境商家&quot;, SCRATCH_CASE, use_llm=args.llm)
+
+    # 演示 2：已有制度整改
+    run_demo(&quot;已有制度整改 — 物流公司&quot;, EXISTING_CASE, use_llm=args.llm)
+
+    print(&quot;=&quot; * 70)
+    print(&quot;演示完成！产物已输出至 agent/output/&quot;)
+    print()
+    print(&quot;更多运行方式：&quot;)
+    print(&quot;  python demo.py --llm              # 启用 LLM 增强（白话报告）&quot;)
+    print(&quot;  python scripts/run_specialist_check.py   # CLI 确定性演示&quot;)
+    print(&quot;  python -m src.specialist_web             # Web 三栏工作台 (端口 8501)&quot;)
+    print(&quot;=&quot; * 70)

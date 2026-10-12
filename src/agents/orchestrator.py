@@ -10,6 +10,7 @@
 
 from datetime import datetime
 from src.config import HIGH_RISK_MODES, MEDIUM_RISK_MODES
+from src.knowledge import is_crossborder
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,6 +35,12 @@ def _detect_business_type_categories(business_type: str) -> list:
         "离职管理": ["离职审批", "工作交接", "竞业限制", "数据清理"],
         "行政采购": ["采购流程", "供应商管理", "预算控制", "验收管理"],
         "信息安全": ["权限管理", "数据保护", "安全审计", "应急响应"],
+        "跨境-Temu半托管合规": ["产品合规", "履约时效", "知识产权", "价盘管控", "售后召回"],
+        "跨境-TikTok Shop合规": ["内容合规", "产品安全", "知识产权", "VAT", "标签语种"],
+        "跨境选品合规": ["禁限售", "认证前置", "知识产权", "类目准入", "运输受限"],
+        "跨境平台新规应对": ["政策雷达", "影响判断", "待办拆解", "到期提醒"],
+        "跨境产品认证(CE/FCC)": ["CE指令", "FCC", "技术文件", "UKCA"],
+        "跨境税务(VAT/关税)": ["VAT注册", "关税申报", "HS编码", "平台代扣"],
     }
     return category_map.get(business_type, ["通用管理"])
 
@@ -57,7 +64,11 @@ def orchestrator_node(state: dict) -> dict:
     check_id = state.get("check_id", "UNKNOWN")
 
     key_areas = _detect_business_type_categories(business_type)
-    strategy = _select_strategy(business_mode, key_areas)
+    if is_crossborder(business_type):
+        # 跨境商家：封店/扣货/罚款风险高，统一走全面检查策略
+        strategy = "comprehensive"
+    else:
+        strategy = _select_strategy(business_mode, key_areas)
 
     logger.info("检查ID: %s, 业务模式: %s, 业务类型: %s", check_id, business_mode, business_type)
     logger.info("关键风险领域: %s, 检查策略: %s", ", ".join(key_areas), strategy)

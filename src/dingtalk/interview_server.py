@@ -225,7 +225,7 @@ def start_check():
     """启动新的合规检查"""
     data = request.json
     user_id = data.get('user_id')
-    business_mode_str = data.get('business_mode', '菜鸟')
+    business_mode_str = data.get('business_mode', '物流')
     business_type_str = data.get('business_type', '采购管理')
     
     check_id = str(uuid.uuid4())

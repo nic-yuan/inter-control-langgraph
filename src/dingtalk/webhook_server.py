@@ -40,7 +40,7 @@ AVAILABLE_BUSINESS_TYPES = [
     '薪酬福利', '离职管理', '行政采购', '信息安全'
 ]
 
-AVAILABLE_BUSINESS_MODES = ['菜鸟', '菜鸟驿站', '淘宝闪购']
+AVAILABLE_BUSINESS_MODES = ['物流', '社区驿站', '即时零售平台']
 
 
 def verify_dingtalk_signature(token: str, timestamp: str, sign: str) -> bool:
@@ -284,7 +284,7 @@ def query_user_reports(user_id: str) -> str:
             reports = CRUDOperations.list_check_reports(session, user_id=user_id, limit=5)
 
         if not reports:
-            return "📋 您还没有发起过合规检查。\n\n回复\"帮我检查 + 业务模式 + 业务类型\"开始检查。\n\n例如：帮我检查菜鸟采购管理"
+            return "📋 您还没有发起过合规检查。\n\n回复\"帮我检查 + 业务模式 + 业务类型\"开始检查。\n\n例如：帮我检查物流采购管理"
 
         msg = "📋 **您的检查报告列表**\n\n"
         for report in reports:
@@ -307,14 +307,14 @@ def get_help_text() -> str:
 请回复：帮我检查 + 业务模式 + 业务类型
 
 业务模式：
-• 菜鸟
-• 菜鸟驿站
-• 淘宝闪购
+• 物流
+• 社区驿站
+• 即时零售平台
 
 示例：
-• "帮我检查菜鸟采购管理"
+• "帮我检查物流采购管理"
 • "合规检查供应商管理"
-• "启动菜鸟驿站仓储管理检查"
+• "启动社区驿站仓储管理检查"
 
 **查询报告**
 • "查询状态"
@@ -382,7 +382,7 @@ def handle_webhook():
         command = parse_user_command(content)
 
         if command['action'] == 'start_check':
-            business_mode = command['business_mode'] or '菜鸟'
+            business_mode = command['business_mode'] or '物流'
             business_type = command['business_type'] or '采购管理'
 
             response_text = f"""✅ 收到！正在启动合规检查...
@@ -421,7 +421,7 @@ def handle_webhook():
             response_text = """⚠️ 无法理解您的消息。
 
 试试：
-• "帮我检查菜鸟采购管理"
+• "帮我检查物流采购管理"
 • "查询状态"
 • "帮助"
 """
@@ -457,7 +457,7 @@ def handle_event():
                 command = parse_user_command(content)
 
                 if command['action'] == 'start_check':
-                    business_mode = command['business_mode'] or '菜鸟'
+                    business_mode = command['business_mode'] or '物流'
                     business_type = command['business_type'] or '采购管理'
 
                     try:

@@ -9,9 +9,9 @@ class RiskLevel(str, Enum):
 
 
 class BusinessMode(str, Enum):
-    CAINIAO = "菜鸟"
-    CAINIAO_STATION = "菜鸟驿站"
-    TAOBAO_FLASH = "淘宝闪购"
+    CAINIAO = "物流"
+    CAINIAO_STATION = "社区驿站"
+    TAOBAO_FLASH = "即时零售平台"
 
 
 class BusinessType(str, Enum):
@@ -147,6 +147,47 @@ class ComplianceCheckState(TypedDict):
     revision_count: int
     check_strategy: str
     key_areas: List[str]
+    # ---- S0–S8 专项检查扩展字段 ----
+    company: str
+    has_existing_system: bool
+    questionnaire: Dict[str, Any]
+    platforms: List[str]
+    markets: List[str]
+    remediation_evidence: Dict[str, Any]
+    as_of: Optional[str]
+    applicable_standards: Optional[List[str]]
+    scope_areas: Optional[List[str]]
+    hitl: bool
+    scope: Optional[Dict[str, Any]]          # S0/S1 立项与范围
+    findings: List[Dict[str, Any]]           # S2/S3 控制发现（证据→发现）
+    findings_count: int
+    rcm: Optional[List[Dict[str, Any]]]      # S3 风险控制矩阵 (RCM)
+    walkthrough: Optional[List[Dict[str, Any]]]  # S3 穿行测试底稿
+    sampling: Optional[List[Dict[str, Any]]]     # S3 抽样测试记录
+    defect_table: Optional[List[Dict[str, Any]]]   # S4 缺陷认定
+    defect_summary: Optional[Dict[str, Any]]
+    effectiveness_rating: Optional[str]      # S7 内控有效性总体结论
+    policy_alerts: Optional[List[Dict[str, Any]]]  # 政策雷达
+    verification: Optional[Dict[str, Any]]   # S6 整改验证
+    remediation_measures: List[Dict[str, Any]]  # S5 整改建议（与旧字段 rectification_measures 并存）
+    ic_system_doc: Optional[Dict[str, str]]  # S8 从零建制度
+    specialist_report: Optional[str]         # S7 专项检查报告
+    management_response: Optional[str]       # S7 管理层回复/承诺函
+    remediation_tracker: Optional[str]       # S7 整改跟踪台账
+    # ---- 文件上传 + LLM 分析扩展字段 ----
+    uploaded_files: Dict[str, str]           # {文件名: 文本内容}
+    doc_analysis: Optional[Dict[str, Any]]   # LLM 文档分析结果
+    interview_outline: Optional[Dict[str, Any]]  # LLM 生成的访谈提纲
+    uploaded_interviews: List[Dict[str, Any]]    # 上传的访谈记录
+    interview_analysis: Optional[Dict[str, Any]] # LLM 访谈分析结果
+    llm_evidence: Optional[Dict[str, Any]]   # 综合控制证据（文档+访谈→findings 统一格式）
+    # ---- 第一层基础信息字段 ----
+    employee_count: str                      # 员工人数
+    annual_revenue: str                      # 年营收
+    main_business: str                       # 主营业务描述
+    org_structure: str                       # 组织架构描述
+    # ---- 行业标准输入资料（15 项，未提供的自动标记为"缺失"） ----
+    input_materials: Dict[str, str]          # {材料key: 文字描述/内容}
 
 
 __all__ = [

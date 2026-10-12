@@ -15,7 +15,7 @@ class TestOrchestratorNode:
 
     def test_detects_high_risk_mode(self):
         from src.agents.orchestrator import orchestrator_node
-        state = {"business_type": "采购管理", "business_mode": "淘宝闪购"}
+        state = {"business_type": "采购管理", "business_mode": "即时零售平台"}
         result = orchestrator_node(state)
         assert result["check_strategy"] == "comprehensive"
 

@@ -1,10 +1,15 @@
 """
-Streamlit Web 界面 - 合规检查系统
+[已归档] Streamlit Web 界面 - 旧版多 Agent 合规检查系统
 
-提供友好的 Web 界面来：
-1. 启动新的合规检查
-2. 查看历史检查记录
-3. 查看检查详情和报告
+⚠️ 此文件引用的是旧 LangChain 管道（src.graph.workflow + src.agents.*），
+   已被新一代 S0-S8 专项检查管道（src.graph.specialist_workflow）替代。
+
+当前推荐入口：
+  - Web 工作台:  python -m src.specialist_web          # 端口 8501
+  - CLI 演示:    python scripts/run_specialist_check.py
+  - LangGraph:   from src.graph.specialist_workflow import run_specialist_graph
+
+如需恢复旧管道或参考旧界面设计，此文件保留作为历史参考。
 """
 
 import streamlit as st
@@ -26,7 +31,7 @@ except Exception as e:
     st.error(f"数据库初始化失败: {e}")
 
 # 业务选项
-BUSINESS_MODES = ["default", "菜鸟", "菜鸟驿站", "淘宝闪购"]
+BUSINESS_MODES = ["default", "物流", "社区驿站", "即时零售平台"]
 BUSINESS_TYPES = [
     "采购管理", "供应商管理", "销售管理", "市场营销",
     "仓储管理", "物流管理", "客服管理", "费用管理",

@@ -28,7 +28,7 @@ class ComplianceStreamHandler(dingtalk_stream.ChatbotHandler):
         command = parse_user_command(content)
 
         if command['action'] == 'start_check':
-            business_mode = command['business_mode'] or '菜鸟'
+            business_mode = command['business_mode'] or '物流'
             business_type = command['business_type'] or '采购管理'
 
             response_text = (
@@ -61,7 +61,7 @@ class ComplianceStreamHandler(dingtalk_stream.ChatbotHandler):
             response_text = (
                 "⚠️ 无法理解您的消息。\n\n"
                 "试试：\n"
-                '• "帮我检查菜鸟采购管理"\n'
+                '• "帮我检查物流采购管理"\n'
                 '• "查询状态"\n'
                 '• "帮助"'
             )

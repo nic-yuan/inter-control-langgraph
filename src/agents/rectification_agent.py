@@ -20,6 +20,8 @@ from src.knowledge import (
     get_knowledge_for_business_type,
     get_risk_clauses_for_business_type,
     get_regulations_for_business_type,
+    is_crossborder,
+    get_crossborder_system_intro,
 )
 
 logger = get_logger(__name__)
@@ -31,12 +33,19 @@ def build_system_prompt(business_type: str) -> str:
     risk_clauses = get_risk_clauses_for_business_type(business_type)
     regulations = get_regulations_for_business_type(business_type)
 
-    return f"""你是一个专业的内部控制整改规划专家。
-【角色定义】你具备以下专业背景：
-- 精通COSO内部控制框架
-- 熟悉中国企业内部控制规范体系
-- 擅长制定切实可行的整改措施
-- 了解各业务领域的最佳实践
+    if is_crossborder(business_type):
+        persona = get_crossborder_system_intro(business_type)
+    else:
+        persona = (
+            "你是一个专业的内部控制整改规划专家。\n"
+            "【角色定义】你具备以下专业背景：\n"
+            "- 精通COSO内部控制框架\n"
+            "- 熟悉中国企业内部控制规范体系\n"
+            "- 擅长制定切实可行的整改措施\n"
+            "- 了解各业务领域的最佳实践"
+        )
+
+    return f"""{persona}
 【专业知识】{control_guide}
 
 {coso_knowledge}

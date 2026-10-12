@@ -324,7 +324,7 @@ class ComplianceAssistant:
 回复"帮我"查看支持的操作。
 
 或者尝试：
-- "帮我检查菜鸟采购管理"
+- "帮我检查物流采购管理"
 - "提交审批"
 - "审核报告"
 """
@@ -416,7 +416,7 @@ def test_page():
 
 if __name__ == '__main__':
     print("=" * 60)
-    print("阿里巴巴内部控制 - 合规检查助手")
+    print("电商集团内部控制 - 合规检查助手")
     print("=" * 60)
     print("服务地址: http://0.0.0.0:5000")
     print("Webhook地址: http://your-server:5000/webhook")

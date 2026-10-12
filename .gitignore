@@ -26,3 +26,6 @@ data/*.db
 staging/
 .pytest_cache/
 .trae/
+.meoo/
+reference_thesis/
+data/evidence/

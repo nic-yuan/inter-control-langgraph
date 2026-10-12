@@ -1,0 +1,552 @@
+"""
+内控专项检查 LangGraph 编排（标准 agent 构建方法）
+
+将确定性引擎（src.ic_specialist.director）的能力拆解为 S0–S8 的节点，
+在 LangGraph StateGraph 中按真实专项检查工作流编排，并在关键点嵌入人工确认(HITL)。
+
+节点与流程（v3 合并版：确定性引擎 + LLM 增强层）：
+  specialist_scope              S0 立项与范围 + S1 了解与资料
+  → [llm_checklist]             S0 后：LLM 补充检查项（可选）
+  specialist_file_analysis      上传文件 LLM 分析（文档 → 控制证据/缺口/风险信号）
+  specialist_interview_analysis 访谈记录 LLM 分析（问答 → 控制发现）
+  specialist_assess             S2 风险识别 + S3 控制测试（合并 LLM 证据 + 确定性规则）
+  specialist_grade              S4 缺陷认定（调用缺陷分级引擎）
+  → [llm_risk]                  S4 后：LLM 白话风险解读（双 LLM 并行：保守×务实）
+  ├─ 有现成制度 → specialist_remediate(S5)
+  │   → [llm_rectification]     S5 后：LLM 增强整改措施（成功标准+降级方案）
+  │   → specialist_verify(S6) → report
+  └─ 无现成制度 → specialist_build_system(S8 从零建制度) → report
+  specialist_report             S7 专项检查报告（含政策雷达主动提示）
+  → [llm_followup]              S7 后：LLM 白话报告润色（可选，失败回退确定性模板）
+
+LLM 增强层通过 create_specialist_workflow(use_llm=True) 启用；
+默认 use_llm=False（纯确定性引擎，无需 API key 即可运行）。
+
+HITL：在 S2/S3 控制发现确认、S4 缺陷分级确认、S5 整改方案确认三处可插入人工确认；
+      通过 create_specialist_workflow(hitl=True) 启用（自动配置 MemorySaver 检查点）。
+"""
+
+import uuid
+from typing import Optional, Dict, Any, List
+
+from langgraph.graph import StateGraph, END
+from langgraph.types import interrupt
+
+try:
+    from langgraph.checkpoint.memory import MemorySaver
+except Exception:  # pragma: no cover - 依赖缺失时降级
+    MemorySaver = None
+
+from src.state import ComplianceCheckState
+from src.ic_specialist.director import (
+    build_scope,
+    assess_controls,
+    build_rcm,
+    build_walkthrough,
+    build_sampling,
+    grade_findings,
+    build_remediation,
+    build_verification,
+    build_ic_system,
+)
+from src.ic_specialist.templates import (
+    render_scope_markdown,
+    render_defect_table_markdown,
+    render_remediation_markdown,
+    render_verification_markdown,
+    render_ic_system_markdown,
+    render_report_markdown,
+    render_rcm_markdown,
+    render_walkthrough_markdown,
+    render_sampling_markdown,
+    render_management_response_markdown,
+    render_remediation_tracker_markdown,
+)
+from src.policy_radar import match_policy_alerts, format_alerts
+from src.utils.logger import get_logger
+
+# LLM 模块（可选，懒加载避免触发 collectors 全量导入链）
+_LLM_AVAILABLE = None  # None = 未检测; True/False 首次使用时赋值
+
+# LLM 增强节点（可选，懒加载避免依赖污染）
+_LLM_NODES_AVAILABLE = None
+
+
+def _ensure_llm_nodes():
+    """懒加载 LLM 增强节点。"""
+    global _LLM_NODES_AVAILABLE
+    if _LLM_NODES_AVAILABLE is None:
+        try:
+            from src.graph.specialist_llm_nodes import (
+                llm_checklist_node, llm_risk_node,
+                llm_rectification_node, llm_followup_node,
+            )
+            globals()["_llm_checklist_node"] = llm_checklist_node
+            globals()["_llm_risk_node"] = llm_risk_node
+            globals()["_llm_rectification_node"] = llm_rectification_node
+            globals()["_llm_followup_node"] = llm_followup_node
+            _LLM_NODES_AVAILABLE = True
+        except Exception as e:
+            logger.warning("LLM 增强节点不可用: %s", e)
+            _LLM_NODES_AVAILABLE = False
+    return _LLM_NODES_AVAILABLE
+
+logger = get_logger(__name__)
+
+
+# ----------------------------------------------------------------------------
+# 状态 <-> 案例（case）转换
+# case 是统一的双通道输入契约：Web 工作台表单与 CLI/脚本均产出同一结构。
+# ----------------------------------------------------------------------------
+
+def _state_to_case(state: ComplianceCheckState) -> Dict[str, Any]:
+    scope = state.get("scope") or {}
+    return {
+        "company": state.get("company"),
+        "business_type": state.get("business_type"),
+        "industry": scope.get("industry"),
+        "platforms": state.get("platforms", []),
+        "markets": state.get("markets", []),
+        "has_existing_system": state.get("has_existing_system", True),
+        "questionnaire": state.get("questionnaire", {}),
+        "remediation_evidence": state.get("remediation_evidence", {}),
+        "as_of": state.get("as_of"),
+        "applicable_standards": state.get("applicable_standards"),
+        "scope_areas": state.get("scope_areas"),
+        # 第一层基础信息
+        "employee_count": state.get("employee_count", ""),
+        "annual_revenue": state.get("annual_revenue", ""),
+        "main_business": state.get("main_business", ""),
+        "org_structure": state.get("org_structure", ""),
+        "input_materials": state.get("input_materials", {}),
+    }
+
+
+def _case_to_state(case: Dict[str, Any], hitl: bool) -> Dict[str, Any]:
+    return {
+        "business_type": case.get("business_type", "通用"),
+        "company": case.get("company", "标的公司"),
+        "has_existing_system": case.get("has_existing_system", True),
+        "questionnaire": case.get("questionnaire", {}),
+        "platforms": case.get("platforms", []),
+        "markets": case.get("markets", []),
+        "remediation_evidence": case.get("remediation_evidence", {}),
+        "as_of": case.get("as_of"),
+        "applicable_standards": case.get("applicable_standards"),
+        "scope_areas": case.get("scope_areas"),
+        "hitl": hitl,
+        # 第一层基础信息
+        "employee_count": case.get("employee_count", ""),
+        "annual_revenue": case.get("annual_revenue", ""),
+        "main_business": case.get("main_business", ""),
+        "org_structure": case.get("org_structure", ""),
+        "input_materials": case.get("input_materials", {}),
+        # 文件上传
+        "uploaded_files": case.get("uploaded_files", {}),
+        "uploaded_interviews": case.get("uploaded_interviews", []),
+    }
+
+
+def _summarize(defects: List[Dict[str, Any]]) -> Dict[str, int]:
+    from src.knowledge.defect_grading import summarize_defects
+    return summarize_defects(defects)
+
+
+# ----------------------------------------------------------------------------
+# 节点
+# ----------------------------------------------------------------------------
+
+def _ensure_llm():
+    """懒加载 LLM 模块，避免触发 collectors 全量导入链（sqlalchemy 等）。"""
+    global _LLM_AVAILABLE
+    if _LLM_AVAILABLE is None:
+        try:
+            from src.llm.deepseek_client import analyze_documents as _ad
+            from src.llm.deepseek_client import extract_control_evidence as _ece
+            globals()["_ad"] = _ad
+            globals()["_ece"] = _ece
+            _LLM_AVAILABLE = True
+        except Exception as e:
+            logger.warning("LLM 模块不可用: %s", e)
+            _LLM_AVAILABLE = False
+    return _LLM_AVAILABLE
+
+
+def _get_llm_process_interview():
+    """懒加载访谈处理模块。"""
+    try:
+        # 绕过 collectors/__init__.py 的链条导入
+        import importlib
+        mod = importlib.import_module("src.collectors.interview")
+        return mod.process_interview
+    except Exception as e:
+        logger.warning("访谈模块不可用: %s", e)
+        return None
+
+
+def specialist_scope(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S0 立项与范围 + S1 了解与资料"""
+    case = _state_to_case(state)
+    scope = build_scope(case)
+    logger.info("S0 立项与范围完成：%s / %s", scope.get("company"), scope.get("industry"))
+    return {"company": scope.get("company"), "scope": scope}
+
+
+def specialist_file_analysis(state: ComplianceCheckState) -> Dict[str, Any]:
+    """上传文件 LLM 分析：从文档中提取控制证据、缺口、风险信号。"""
+    uploaded = state.get("uploaded_files") or {}
+    if not uploaded:
+        logger.info("无上传文件，跳过文档分析")
+        return {"doc_analysis": None}
+
+    if not _ensure_llm():
+        logger.warning("LLM 模块不可用，跳过文档分析")
+        return {"doc_analysis": None}
+
+    logger.info("开始 LLM 文档分析：%d 个文件", len(uploaded))
+    result = _ad(uploaded)  # _ad = analyze_documents
+    return {"doc_analysis": result}
+
+
+def specialist_interview_analysis(state: ComplianceCheckState) -> Dict[str, Any]:
+    """访谈记录 LLM 分析：从问答中提取控制发现。"""
+    interview_records = state.get("uploaded_interviews") or []
+    if not interview_records:
+        logger.info("无访谈记录，跳过访谈分析")
+        return {"interview_analysis": None}
+
+    pi = _get_llm_process_interview()
+    if pi is None:
+        logger.warning("访谈模块不可用，跳过访谈分析")
+        return {"interview_analysis": None}
+
+    logger.info("开始 LLM 访谈分析：%d 条记录", len(interview_records))
+    result = pi(records=interview_records)
+    return {"interview_analysis": result}
+
+
+def specialist_assess(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S2 风险识别 + S3 控制测试（合并 LLM 证据 + 确定性规则）。"""
+    case = _state_to_case(state)
+
+    # 1. 确定性引擎：问卷 → findings
+    det_findings = assess_controls(case)
+
+    # 2. LLM 证据：文档分析 + 访谈分析 → findings
+    llm_findings: List[Dict[str, Any]] = []
+    if _ensure_llm():
+        evidence = _ece(  # _ece = extract_control_evidence
+            doc_analysis=state.get("doc_analysis"),
+            interview_analysis=state.get("interview_analysis"),
+            questionnaire=state.get("questionnaire"),
+        )
+        llm_findings = evidence.get("findings", [])
+        logger.info("LLM 证据提取完成：%d 项发现", len(llm_findings))
+        # 保存综合证据到状态
+        state["llm_evidence"] = evidence
+    else:
+        state["llm_evidence"] = None
+
+    # 3. 合并去重（确定性 + LLM）
+    all_findings = list(det_findings)
+    seen_keys = {(f["area"], f["description"][:60]) for f in det_findings}
+    for lf in llm_findings:
+        key = (lf.get("area", ""), lf.get("description", "")[:60])
+        if key not in seen_keys:
+            seen_keys.add(key)
+            all_findings.append(lf)
+
+    logger.info("S2/S3 合并完成：确定性 %d + LLM %d → 合并后 %d 项",
+                len(det_findings), len(llm_findings), len(all_findings))
+
+    if state.get("hitl"):
+        interrupt({
+            "decision_point": "S2/S3 控制发现确认",
+            "findings": all_findings,
+            "note": "请确认上述控制发现（含 LLM 分析结果）是否准确，可附修改意见后继续。",
+        })
+    # 构建风险控制矩阵 (RCM)
+    rcm = build_rcm(all_findings, case)
+    # 构建穿行测试底稿 + 抽样测试记录
+    walkthrough = build_walkthrough(all_findings, case)
+    sampling = build_sampling(all_findings, case)
+    logger.info("S3 工作底稿构建完成：RCM %d 行 / 穿行 %d 项 / 抽样 %d 项", len(rcm), len(walkthrough), len(sampling))
+    return {"findings": all_findings, "findings_count": len(all_findings), "rcm": rcm, "walkthrough": walkthrough, "sampling": sampling}
+
+
+def specialist_grade(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S4 缺陷认定（缺陷分级引擎）"""
+    findings = state.get("findings") or []
+    defects = grade_findings(findings)
+    summary = _summarize(defects)
+    if state.get("hitl"):
+        interrupt({
+            "decision_point": "S4 缺陷分级确认",
+            "defect_table": defects,
+            "summary": summary,
+            "note": "请确认缺陷等级（重大/重要/一般）与依据是否准确，可调整后继续。",
+        })
+    logger.info("S4 缺陷认定完成：重大 %d / 重要 %d / 一般 %d",
+                summary.get("重大缺陷", 0), summary.get("重要缺陷", 0), summary.get("一般缺陷", 0))
+    return {"defect_table": defects, "defect_summary": summary}
+
+
+def specialist_remediate(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S5 整改建议"""
+    case = _state_to_case(state)
+    defects = state.get("defect_table") or []
+    measures = build_remediation(defects, case)
+    if state.get("hitl"):
+        interrupt({
+            "decision_point": "S5 整改方案确认",
+            "measures": measures,
+            "note": "请确认整改责任、时限与控制目标是否可行，可调整后继续。",
+        })
+    logger.info("S5 整改建议完成，生成整改项 %d 条", len(measures))
+    return {"remediation_measures": measures}
+
+
+def specialist_verify(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S6 整改验证"""
+    case = _state_to_case(state)
+    measures = state.get("remediation_measures") or []
+    verification = build_verification(measures, case)
+    logger.info("S6 整改验证完成：已闭环 %d / 共 %d", verification.get("closed", 0), verification.get("total", 0))
+    return {"verification": verification}
+
+
+def specialist_build_system(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S8 从零新建内控制度（仅当无现成制度）"""
+    case = _state_to_case(state)
+    ic_doc = build_ic_system(case)
+    logger.info("S8 从零新建内控制度完成，共 %d 章", len(ic_doc))
+    return {"ic_system_doc": ic_doc}
+
+
+def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
+    """S7 专项检查报告（含政策雷达主动提示 + 有效性总体结论）"""
+    policy_alerts = match_policy_alerts({
+        "industry": (state.get("scope") or {}).get("industry", ""),
+        "platforms": state.get("platforms", []),
+        "markets": state.get("markets", []),
+        "business_type": state.get("business_type", ""),
+    })
+    # 内控有效性总体结论
+    summary = state.get("defect_summary") or {}
+    major = summary.get("重大缺陷", 0)
+    important = summary.get("重要缺陷", 0)
+    if major > 0:
+        rating = "无效"
+        rating_basis = f"存在 {major} 项重大缺陷，内部控制体系未能合理保证控制目标的实现。"
+    elif important > 0:
+        rating = "一般"
+        rating_basis = f"存在 {important} 项重要缺陷，内部控制体系存在显著薄弱环节，需限期整改。"
+    else:
+        rating = "有效"
+        rating_basis = "未发现重大或重要缺陷，内部控制体系运行基本有效。"
+
+    result = {
+        "scope": state.get("scope"),
+        "findings_count": state.get("findings_count", 0),
+        "defect_table": state.get("defect_table", []),
+        "defect_summary": summary,
+        "effectiveness_rating": rating,
+        "effectiveness_basis": rating_basis,
+        "remediation_measures": state.get("remediation_measures", []),
+        "verification": state.get("verification", {}),
+        "policy_alerts": policy_alerts,
+        "rcm": state.get("rcm", []),
+    }
+    if state.get("ic_system_doc"):
+        result["ic_system_doc"] = state["ic_system_doc"]
+    report_md = render_report_markdown(result)
+    # 构建管理层回复函 + 整改跟踪台账
+    defects = state.get("defect_table", [])
+    measures = state.get("remediation_measures", [])
+    verification = state.get("verification", {})
+    mgmt_response = render_management_response_markdown(defects, measures)
+    tracker = render_remediation_tracker_markdown(measures, verification)
+    logger.info("S7 专项检查报告完成，政策雷达匹配 %d 条", len(policy_alerts))
+    return {"policy_alerts": policy_alerts, "specialist_report": report_md,
+            "management_response": mgmt_response, "remediation_tracker": tracker,
+            "effectiveness_rating": rating}
+
+
+# ----------------------------------------------------------------------------
+# 路由
+# ----------------------------------------------------------------------------
+
+def _route_after_grade(state: ComplianceCheckState) -> str:
+    """有现成制度 → 走整改验证主线；无现成制度 → 直接建制度(S8)。"""
+    return "build_system" if not state.get("has_existing_system", True) else "remediate"
+
+
+# ----------------------------------------------------------------------------
+# 图构建
+# ----------------------------------------------------------------------------
+
+def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any:
+    """构建专项检查 StateGraph。
+
+    Args:
+        hitl: 是否启用 HITL 人工确认（需 MemorySaver 支持）
+        use_llm: 是否启用 LLM 增强节点（白话解读/建议增强/报告润色）
+    """
+    wf = StateGraph(ComplianceCheckState)
+
+    # 确定性引擎节点
+    wf.add_node("specialist_scope", specialist_scope)
+    wf.add_node("specialist_file_analysis", specialist_file_analysis)
+    wf.add_node("specialist_interview_analysis", specialist_interview_analysis)
+    wf.add_node("specialist_assess", specialist_assess)
+    wf.add_node("specialist_grade", specialist_grade)
+    wf.add_node("specialist_remediate", specialist_remediate)
+    wf.add_node("specialist_verify", specialist_verify)
+    wf.add_node("specialist_build_system", specialist_build_system)
+    wf.add_node("specialist_report", specialist_report)
+
+    wf.set_entry_point("specialist_scope")
+
+    # LLM 增强节点（可选）
+    llm_ok = use_llm and _ensure_llm_nodes()
+    if llm_ok:
+        wf.add_node("llm_checklist", _llm_checklist_node)
+        wf.add_node("llm_risk", _llm_risk_node)
+        wf.add_node("llm_rectification", _llm_rectification_node)
+        wf.add_node("llm_followup", _llm_followup_node)
+
+    # ---- 边：LLM 增强模式 ----
+    if llm_ok:
+        # S0 scope → llm_checklist → S1 file → S1 interview → S2/S3 assess
+        wf.add_edge("specialist_scope", "llm_checklist")
+        wf.add_edge("llm_checklist", "specialist_file_analysis")
+        wf.add_edge("specialist_file_analysis", "specialist_interview_analysis")
+        wf.add_edge("specialist_interview_analysis", "specialist_assess")
+        wf.add_edge("specialist_assess", "specialist_grade")
+
+        # S4 grade → llm_risk → route to remediate or build_system
+        wf.add_edge("specialist_grade", "llm_risk")
+        wf.add_conditional_edges(
+            "llm_risk",
+            _route_after_grade,
+            {"remediate": "specialist_remediate", "build_system": "specialist_build_system"},
+        )
+
+        # S5 remediate → llm_rectification → S6 verify → report
+        wf.add_edge("specialist_remediate", "llm_rectification")
+        wf.add_edge("llm_rectification", "specialist_verify")
+        wf.add_edge("specialist_verify", "specialist_report")
+        wf.add_edge("specialist_build_system", "specialist_report")
+
+        # S7 report → llm_followup → END
+        wf.add_edge("specialist_report", "llm_followup")
+        wf.add_edge("llm_followup", END)
+    else:
+        # ---- 边：纯确定性模式（原有逻辑） ----
+        wf.add_edge("specialist_scope", "specialist_file_analysis")
+        wf.add_edge("specialist_file_analysis", "specialist_interview_analysis")
+        wf.add_edge("specialist_interview_analysis", "specialist_assess")
+        wf.add_edge("specialist_assess", "specialist_grade")
+        wf.add_conditional_edges(
+            "specialist_grade",
+            _route_after_grade,
+            {"remediate": "specialist_remediate", "build_system": "specialist_build_system"},
+        )
+        wf.add_edge("specialist_remediate", "specialist_verify")
+        wf.add_edge("specialist_verify", "specialist_report")
+        wf.add_edge("specialist_build_system", "specialist_report")
+        wf.add_edge("specialist_report", END)
+
+    if hitl:
+        if MemorySaver is None:
+            raise RuntimeError("启用 HITL 需要 langgraph-checkpoint（MemorySaver），请先安装。")
+        return wf.compile(checkpointer=MemorySaver())
+    return wf.compile()
+
+
+# ----------------------------------------------------------------------------
+# 运行入口
+# ----------------------------------------------------------------------------
+
+def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
+    """将最终状态渲染为正式产出物（与 run_specialist_check 输出结构对齐）。"""
+    docs: Dict[str, str] = {}
+    if state.get("scope"):
+        docs["scope"] = render_scope_markdown(state["scope"])
+    if state.get("defect_table"):
+        docs["defect_table"] = render_defect_table_markdown(state["defect_table"])
+    if state.get("remediation_measures"):
+        docs["remediation"] = render_remediation_markdown(state["remediation_measures"])
+    if state.get("verification"):
+        docs["verification"] = render_verification_markdown(state["verification"])
+    if state.get("ic_system_doc"):
+        docs["ic_system"] = render_ic_system_markdown(state["ic_system_doc"])
+    if state.get("rcm"):
+        docs["rcm"] = render_rcm_markdown(state["rcm"])
+    if state.get("walkthrough"):
+        docs["walkthrough"] = render_walkthrough_markdown(state["walkthrough"])
+    if state.get("sampling"):
+        docs["sampling"] = render_sampling_markdown(state["sampling"])
+    docs["report"] = state.get("specialist_report", "")
+    if state.get("management_response"):
+        docs["mgmt_response"] = state["management_response"]
+    if state.get("remediation_tracker"):
+        docs["tracker"] = state["remediation_tracker"]
+    docs["policy"] = format_alerts(state.get("policy_alerts", []))
+
+    summary = {
+        "company": (state.get("scope") or {}).get("company"),
+        "findings": state.get("findings_count", 0),
+        "major": (state.get("defect_summary") or {}).get("重大缺陷", 0),
+        "important": (state.get("defect_summary") or {}).get("重要缺陷", 0),
+        "general": (state.get("defect_summary") or {}).get("一般缺陷", 0),
+        "effectiveness": state.get("effectiveness_rating", ""),
+        "ic_built": bool(state.get("ic_system_doc")),
+        "policy_count": len(state.get("policy_alerts", [])),
+        "verification_total": (state.get("verification") or {}).get("total", 0),
+        "verification_closed": (state.get("verification") or {}).get("closed", 0),
+    }
+    return {"summary": summary, "docs": docs}
+
+
+def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,
+                         use_llm: bool = False) -> Dict[str, Any]:
+    """运行专项检查 LangGraph。
+
+    Args:
+        case: 案例字典（company, business_type, questionnaire, uploaded_files 等）
+        hitl: 是否启用 HITL 人工确认（需要交互式运行时支持）
+        use_llm: 是否启用 LLM 增强节点（白话解读/建议增强/报告润色，需要 API key）
+    Returns:
+        {"summary": {...}, "docs": {...}}
+    """
+    initial = _case_to_state(case, hitl)
+    wf = create_specialist_workflow(hitl=hitl, use_llm=use_llm)
+
+    if not hitl:
+        result = wf.invoke(initial)
+        return _assemble(dict(result))
+
+    # HITL 模式：在中断点（S2/S3、S4、S5）暂停等待人工确认。
+    # 真实场景：宿主捕获 interrupt 载荷展示给人工，注入决策后用 Command(resume=决策) 继续。
+    # 此处以"自动确认"演示无头运行：stream 在每一处中断暂停，再用 Command(resume) 自动续跑，直到图结束。
+    from langgraph.types import Command
+    config = {"configurable": {"thread_id": f"sp-{uuid.uuid4().hex[:8]}"}}
+    interrupts_seen = 0
+    # 首次推进（在第一个中断处暂停）
+    for _ in wf.stream(initial, config):
+        pass
+    while True:
+        snap = wf.get_state(config)
+        if not snap.next:  # 无挂起任务 → 图已结束
+            break
+        interrupts_seen += 1
+        # resume：从中断处继续（自动确认）。stream 会在下一处中断再次暂停。
+        for _ in wf.stream(Command(resume="approved"), config):
+            pass
+    logger.info("HITL 共触发人工确认点 %d 处（均已自动确认）", interrupts_seen)
+    result = dict(wf.get_state(config).values)
+    return _assemble(result)
+
+
+__all__ = ["create_specialist_workflow", "run_specialist_graph"]

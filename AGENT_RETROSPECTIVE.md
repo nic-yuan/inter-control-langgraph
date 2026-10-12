@@ -198,7 +198,7 @@ formatters.py
 # config.py — 所有硬编码的归宿
 MAX_LLM_RETRIES = int(os.getenv("MAX_LLM_RETRIES", "3"))
 MAX_REVIEW_REVISIONS = int(os.getenv("MAX_REVIEW_REVISIONS", "2"))
-HIGH_RISK_MODES = ["淘宝闪购"]  # 可后续改为配置文件
+HIGH_RISK_MODES = ["即时零售平台"]  # 可后续改为配置文件
 ```
 
 **为什么好：** 改什么都不用翻代码。一行 `.env` 就能调整重试次数。

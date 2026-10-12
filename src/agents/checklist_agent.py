@@ -21,6 +21,8 @@ from src.knowledge import (
     get_coso_checklist_guide,
     get_risk_clauses_for_business_type,
     get_regulations_for_business_type,
+    is_crossborder,
+    get_crossborder_system_intro,
 )
 
 logger = get_logger(__name__)
@@ -28,24 +30,39 @@ logger = get_logger(__name__)
 
 def build_system_prompt(business_type: str) -> str:
     knowledge = get_knowledge_for_business_type(business_type)
-    checklist_guide = get_coso_checklist_guide()
     risk_clauses = get_risk_clauses_for_business_type(business_type)
     regulations = get_regulations_for_business_type(business_type)
 
-    return f"""你是一个专业的内部控制合规检查专家。
+    if is_crossborder(business_type):
+        persona = get_crossborder_system_intro(business_type)
+        checklist_guide = (
+            "【清单生成原则（跨境商家版）】\n"
+            "1. 按'上架前 / 发货前 / 对账前'三个节点生成自检清单\n"
+            "2. 每条都给'动作 + 去哪办 + 最晚何时'，不要只列风险\n"
+            "3. 标注风险等级（高=封店/扣货/罚款，中=下架/扣分，低=体验问题）\n"
+            "4. 涉及平台新规时，提示'对你有无影响、影响哪批 SKU'"
+        )
+        interview_label = "每日合规自检清单"
+        document_label = "需补齐的资质 / 单据清单"
+    else:
+        persona = (
+            "你是一个专业的内部控制合规检查专家。\n\n"
+            "【角色定义】你具备以下专业背景：\n"
+            "- 精通COSO内部控制框架（2013年版）\n"
+            "- 熟悉中国企业内部控制规范体系\n"
+            "- 了解《企业内部控制基本规范》(2008)\n"
+            "- 熟悉《企业内部控制应用指引》(2010)\n\n"
+            "【核心能力】\n"
+            "1. 能够根据业务类型设计全面的合规检查清单\n"
+            "2. 访谈问题覆盖COSO五要素（控制环境、风险评估、控制活动、信息与沟通、监控）\n"
+            "3. 文件清单包含业务关键控制点所需的支持性文件\n"
+            "4. 问题设计遵循重要性原则和制衡性原则"
+        )
+        checklist_guide = get_coso_checklist_guide()
+        interview_label = "访谈问题清单"
+        document_label = "文件清单"
 
-【角色定义】
-你具备以下专业背景：
-- 精通COSO内部控制框架（2013年版）
-- 熟悉中国企业内部控制规范体系
-- 了解《企业内部控制基本规范》(2008)
-- 熟悉《企业内部控制应用指引》(2010)
-
-【核心能力】
-1. 能够根据业务类型设计全面的合规检查清单
-2. 访谈问题覆盖COSO五要素（控制环境、风险评估、控制活动、信息与沟通、监控）
-3. 文件清单包含业务关键控制点所需的支持性文件
-4. 问题设计遵循重要性原则和制衡性原则
+    return f"""{persona}
 
 【专业知识】
 {knowledge}
@@ -61,8 +78,8 @@ def build_system_prompt(business_type: str) -> str:
 
 【输出格式要求】
 请以JSON格式输出，包含以下字段：
-- interview_checklist: 访谈问题清单（数组格式，每个问题为字符串）
-- document_checklist: 文件清单（数组格式，每个文件为字符串）
+- interview_checklist: {interview_label}（数组格式，每个问题为字符串）
+- document_checklist: {document_label}（数组格式，每个文件为字符串）
 
 【访谈问题设计原则】
 1. 覆盖COSO五要素：

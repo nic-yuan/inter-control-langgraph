@@ -20,7 +20,7 @@ class CheckReport(Base):
     id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
 
     # 基本信息
-    business_mode = Column(String(32), nullable=False)  # 菜鸟/菜鸟驿站/淘宝闪购
+    business_mode = Column(String(32), nullable=False)  # 物流/社区驿站/即时零售平台
     business_type = Column(String(64), nullable=False)  # 采购管理等
     status = Column(String(32), default='draft')  # draft/checking/waiting/completed
     created_by = Column(String(128), default='system')  # 用户钉钉ID

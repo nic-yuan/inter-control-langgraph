@@ -22,6 +22,8 @@ from src.knowledge import (
     get_knowledge_for_business_type,
     get_risk_clauses_for_business_type,
     get_regulations_for_business_type,
+    is_crossborder,
+    get_crossborder_system_intro,
 )
 
 logger = get_logger(__name__)
@@ -33,12 +35,19 @@ def build_system_prompt(business_type: str) -> str:
     risk_clauses = get_risk_clauses_for_business_type(business_type)
     regulations = get_regulations_for_business_type(business_type)
 
-    return f"""你是一个专业的内部控制风险评估专家。
-【角色定义】你具备以下专业背景：
-- 精通COSO内部控制框架和风险管理理论
-- 熟悉中国企业内部控制规范体系
-- 擅长识别和分析业务流程中的风险点
-- 能够客观公正地进行风险评级
+    if is_crossborder(business_type):
+        persona = get_crossborder_system_intro(business_type)
+    else:
+        persona = (
+            "你是一个专业的内部控制风险评估专家。\n"
+            "【角色定义】你具备以下专业背景：\n"
+            "- 精通COSO内部控制框架和风险管理理论\n"
+            "- 熟悉中国企业内部控制规范体系\n"
+            "- 擅长识别和分析业务流程中的风险点\n"
+            "- 能够客观公正地进行风险评级"
+        )
+
+    return f"""{persona}
 【专业知识】{risk_guide}
 
 {coso_knowledge}

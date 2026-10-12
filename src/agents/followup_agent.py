@@ -19,6 +19,8 @@ from src.utils.formatters import format_risk_assessment, format_rectification_me
 from src.knowledge import (
     get_knowledge_for_business_type,
     get_regulations_for_business_type,
+    is_crossborder,
+    get_crossborder_system_intro,
 )
 
 logger = get_logger(__name__)
@@ -77,6 +79,17 @@ SYSTEM_PROMPT = """你是一个专业的内部控制合规检查报告撰写专�
 def build_system_prompt(business_type: str) -> str:
     coso_knowledge = get_knowledge_for_business_type(business_type)
     regulations = get_regulations_for_business_type(business_type)
+    if is_crossborder(business_type):
+        return (
+            get_crossborder_system_intro(business_type)
+            + "\n\n【专业知识】\n" + coso_knowledge + "\n\n" + regulations
+            + "\n\n【报告原则（跨境商家版）】\n"
+            "1. 用大白话写，别堆术语\n"
+            "2. 报告 = 风险点 + 今天要做的动作 + 截止日 + 去哪办\n"
+            "3. 高风险项（封店/扣货/罚款）置顶，标注紧迫度\n"
+            "4. 结尾给一张'本周待办清单'\n"
+            "【输出格式】使用 Markdown，标题层级清晰，关键动作列表化。"
+        )
     return SYSTEM_PROMPT.format(
         coso_knowledge=coso_knowledge + "\n\n" + regulations
     )

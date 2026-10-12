@@ -92,10 +92,10 @@ def _handle_start_check(client: FeishuClient, open_id: str, command: dict, text:
     from src.state import ComplianceCheckState
     import uuid
 
-    business_mode = '菜鸟'
+    business_mode = '物流'
     business_type = '采购管理'
 
-    for mode in ['菜鸟', '菜鸟驿站', '淘宝闪购']:
+    for mode in ['物流', '社区驿站', '即时零售平台']:
         if mode in text:
             business_mode = mode
             break

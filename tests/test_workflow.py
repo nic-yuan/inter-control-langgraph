@@ -149,7 +149,7 @@ class TestWorkflowIntegration:
         from src.graph.workflow import run_compliance_check
         result = run_compliance_check(
             business_type="采购管理",
-            business_mode="淘宝闪购",
+            business_mode="即时零售平台",
             check_strategy="comprehensive",
             use_parallel=True,
             use_conditional=True,

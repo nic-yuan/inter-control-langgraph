@@ -75,7 +75,7 @@ def run_demo():
         from src.utils.export import export_all_formats
 
         print("\n" + "=" * 60)
-        print("演示：阿里巴巴内部控制 - 合规检查系统")
+        print("演示：电商集团内部控制 - 合规检查系统")
         print("=" * 60)
 
         # 询问业务类型
