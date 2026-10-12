@@ -29,3 +29,4 @@ staging/
 .meoo/
 reference_thesis/
 data/evidence/
+.venv/
