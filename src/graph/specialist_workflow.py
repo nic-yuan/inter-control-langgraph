@@ -60,6 +60,8 @@ from src.ic_specialist.director import (
     build_evidence_registry,
     QUESTIONNAIRE_KEYS,
     build_ic_system,
+    assess_input_sufficiency,
+    decide_effectiveness,
 )
 from src.ic_specialist.templates import (
     render_scope_markdown,
@@ -121,6 +123,9 @@ def _state_to_case(state: ComplianceCheckState) -> Dict[str, Any]:
         "markets": state.get("markets", []),
         "has_existing_system": state.get("has_existing_system", True),
         "questionnaire": state.get("questionnaire", {}),
+        # 检查域：丢失会让图链路按"全部 69 项"算覆盖率，
+        # 与引擎链路（按声明域算）得出不同结论。
+        "check_domains": state.get("check_domains") or [],
         "remediation_evidence": state.get("remediation_evidence", {}),
         "as_of": state.get("as_of"),
         "applicable_standards": state.get("applicable_standards"),
@@ -141,6 +146,7 @@ def _case_to_state(case: Dict[str, Any], hitl: bool, use_llm: bool = False) -> D
         "use_llm": use_llm,
         "has_existing_system": case.get("has_existing_system", True),
         "questionnaire": case.get("questionnaire", {}),
+        "check_domains": case.get("check_domains") or [],
         "platforms": case.get("platforms", []),
         "markets": case.get("markets", []),
         "remediation_evidence": case.get("remediation_evidence", {}),
@@ -387,17 +393,18 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
     summary = state.get("defect_summary") or {}
     major = summary.get("重大缺陷", 0)
     important = summary.get("重要缺陷", 0)
-    if major > 0:
-        rating = "无效"
-        rating_basis = f"存在 {major} 项重大缺陷，内部控制体系未能合理保证控制目标的实现。"
-    elif important > 0:
-        rating = "一般"
-        rating_basis = f"存在 {important} 项重要缺陷，内部控制体系存在显著薄弱环节，需限期整改。"
-    else:
-        rating = "有效"
-        rating_basis = "未发现重大或重要缺陷，内部控制体系运行基本有效。"
+    # 结论判定唯一入口在 director.decide_effectiveness：
+    # 此前本节点另写一套逻辑，导致同一输入在图与确定性引擎上结论不一致
+    # （零输入时引擎判"无法评定"、图判"有效"）。
+    sufficiency = state.get("input_sufficiency") or assess_input_sufficiency(
+        _state_to_case(state), state.get("scope") or {})
+    rating, rating_basis = decide_effectiveness(
+        summary, sufficiency, state.get("scope_note") or "")
 
     result = {
+        "input_sufficiency": sufficiency,
+        "scope_note": state.get("scope_note") or "",
+        "check_domains": state.get("check_domains") or [],
         "scope": state.get("scope"),
         "findings_count": state.get("findings_count", 0),
         "defect_table": state.get("defect_table", []),

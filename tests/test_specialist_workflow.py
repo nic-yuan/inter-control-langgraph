@@ -367,6 +367,9 @@ class TestSpecialistWorkflow(unittest.TestCase):
         for mk, mv in tpl["input_materials"].items():
             if mv:
                 form_items.append((f"input_{mk}", mv))
+        # 模板声明的专项检查域：预填了哪些域的题目，本次就查哪些域
+        for d in tpl.get("check_domains", []):
+            form_items.append(("check_domains", d))
 
         form = MultiDict(form_items)
         resp = client.post("/api/check", data=form)

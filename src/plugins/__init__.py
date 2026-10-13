@@ -106,9 +106,50 @@ def rule_index() -> Dict[str, Rule]:
     return idx
 
 
-def known_question_keys() -> Tuple[str, ...]:
-    """基座与全部启用插件能识别的问卷键。"""
-    return tuple(sorted(rule_index().keys()))
+def domain_ids() -> List[str]:
+    """当前生效的检查域（插件）id 列表。"""
+    return [p.id for p in active_plugins()]
+
+
+def resolve_domains(domain_ids: Optional[Iterable[str]] = None) -> Optional[List[Plugin]]:
+    """把调用方声明的检查域解析为插件列表。
+
+    专项检查通常只查若干业务域（如"采购业务+合同管理"）。此时覆盖面应按
+    所声明范围内的题目计算，而不是拿全部 69 项当分母——否则任何聚焦式专项
+    检查都会因"覆盖率过低"被判无法下结论。
+    """
+    if not domain_ids:
+        return None
+    want = {str(d).strip() for d in domain_ids if str(d).strip()}
+    if not want:
+        return None
+    matched = [p for p in active_plugins() if p.id in want]
+    return matched or None
+
+
+def infer_domains(question_keys: Iterable[str]) -> List[str]:
+    """由一组问卷键反推其所属检查域。
+
+    用途：行业预填模板只填了某些域的题目，那么本次检查就应当声明为这些域的
+    专项检查——"填了哪些域的题，就对哪些域负责"。不这样做的话，
+    预填 12 题而全部域有 69 题，覆盖率被算成 17%，结论永远是无法评定。
+    """
+    want = {str(k).strip() for k in (question_keys or ()) if str(k).strip()}
+    if not want:
+        return []
+    ids = []
+    for p in active_plugins():
+        if any(r.key in want for r in p.rules):
+            ids.append(p.id)
+    return sorted(ids)
+
+
+def known_question_keys(domain_ids: Optional[Iterable[str]] = None) -> Tuple[str, ...]:
+    """能识别的问卷键。传入 domain_ids 时只返回该范围内的键。"""
+    scoped = resolve_domains(domain_ids)
+    pool = scoped if scoped is not None else active_plugins()
+    keys = {r.key for p in pool for r in p.rules}
+    return tuple(sorted(keys))
 
 
 def plugins_for_profile(text: str) -> List[Plugin]:
@@ -133,13 +174,21 @@ def _loss_for(key: str, case: Dict[str, Any]) -> Tuple[Optional[float], str]:
     return None, LOSS_UNQUANTIFIED
 
 
-def evaluate_all(case: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """对 case 求值全部启用插件的规则，返回 findings 列表。"""
+def evaluate_all(case: Dict[str, Any],
+                 domain_ids: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
+    """对 case 求值规则，返回 findings 列表。
+
+    domain_ids：本次检查的业务域（插件 id）。留空=全部生效域。
+    声明后只求值该范围内的规则，使"专项检查"名副其实——
+    查了哪些域就对哪些域负责，不对未查的域下结论。
+    """
     q = case.get("questionnaire") or {}
     if not isinstance(q, dict):
         q = {}
+    scoped = resolve_domains(domain_ids)
+    pool = scoped if scoped is not None else active_plugins()
     findings: List[Dict[str, Any]] = []
-    for plugin in active_plugins():
+    for plugin in pool:
         for r in plugin.rules:
             if not rule_matches(r, q.get(r.key)):
                 continue
@@ -256,6 +305,7 @@ __all__ = [
     "Plugin", "Rule", "rule_matches",
     "register", "reset_registry", "load_builtin_plugins", "enable_external",
     "active_plugins", "all_plugins", "rule_index", "known_question_keys",
+    "domain_ids", "resolve_domains", "infer_domains",
     "plugins_for_profile", "evaluate_all", "meta_for", "remediation_for",
     "frequency_for", "responsible_for", "coverage_stats",
     "question_bank", "standards_covered",

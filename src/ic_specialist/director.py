@@ -11,7 +11,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Tuple
 
 from src.knowledge.defect_grading import (
     grade_defect, summarize_defects, LOSS_FROM_INPUT, LOSS_UNQUANTIFIED,
@@ -81,7 +81,13 @@ def unrecognized_question_keys(case: Dict[str, Any]) -> List[str]:
     q = case.get("questionnaire") or {}
     if not isinstance(q, dict):
         return []
-    return sorted(k for k in q if k not in QUESTIONNAIRE_KEYS)
+    known = set(_scoped_keys(case))
+    return sorted(k for k in q if k not in known)
+
+
+def _scoped_keys(case: Dict[str, Any]) -> Tuple[str, ...]:
+    """本次检查范围内的问卷键（声明了 check_domains 时按域收窄）。"""
+    return _plugins.known_question_keys(case.get("check_domains")) or QUESTIONNAIRE_KEYS
 
 
 def assess_controls(case: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -89,8 +95,11 @@ def assess_controls(case: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     W4 起规则由插件提供（src/plugins/domains/*.py），本函数只做求值编排。
     新增检查域不需要修改本文件 —— 这是 W4 的验收标准。
+
+    W7：`case["check_domains"]` 可声明本次只查哪些业务域（插件 id），
+    未声明则查全部生效域。
     """
-    return _plugins.evaluate_all(case)
+    return _plugins.evaluate_all(case, case.get("check_domains"))
 
 
 # ----------------------------------------------------------------------------
@@ -304,6 +313,9 @@ def build_scope(case: Dict[str, Any]) -> Dict[str, Any]:
     business_type = case.get("business_type", "通用")
     company = case.get("company", "标的公司")
     industry_name, _, _, _ = get_industry_layer(business_type)
+    # W7：行业知识库未覆盖该业务类型时必须显式披露。
+    # 静默回落到"通用"会让使用者误以为行业专项风险已被考虑。
+    industry_covered = bool(industry_name)
 
     # ── 上市公司 SOX 404 适用性检测 ──
     is_us_listed = any(kw in (company + business_type) for kw in
@@ -394,10 +406,18 @@ def build_scope(case: Dict[str, Any]) -> Dict[str, Any]:
         if k in provided
     ]
 
+    warnings = []
+    if not industry_covered:
+        warnings.append(
+            f"行业知识库未覆盖业务类型『{business_type}』，本次仅按通用内控框架检查，"
+            f"行业专项风险（如行业特有监管要求、行业惯例控制点）需人工补充")
+
     return {
         "company": case.get("company", "标的公司"),
         "business_type": business_type,
         "industry": industry_name or case.get("industry", "通用"),
+        "industry_covered": industry_covered,
+        "warnings": warnings,
         "is_us_listed": is_us_listed,
         "is_cn_listed": is_cn_listed,
         "is_soe": is_soe,  # 中央企业/国有企业（W1 新增）
@@ -437,6 +457,109 @@ def grade_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     order = {"重大缺陷": 0, "重要缺陷": 1, "一般缺陷": 2}
     defects.sort(key=lambda x: order.get(x["severity"], 9))
     return defects
+
+
+def decide_effectiveness(summary: Dict[str, int],
+                         sufficiency: Dict[str, Any],
+                         scope_note: str = "") -> Tuple[str, str]:
+    """结论判定（唯一入口，图与确定性引擎共用）。
+
+    结论门槛：输入不足以支撑结论时不得给出"有效"——
+    0 发现 + 0 输入 = 没查，不等于没问题。
+
+    此前 graph 节点另写了一套判定逻辑，导致同一份输入在两条链路上结论不一致
+    （引擎说"无法评定"、图说"有效"）。判定必须只有一个实现。
+    """
+    if sufficiency.get("can_conclude", True):
+        rating = ("无效" if summary.get("重大缺陷", 0) > 0
+                  else ("一般" if summary.get("重要缺陷", 0) > 0 else "有效"))
+        rating_basis = (
+            f"存在 {summary.get('重大缺陷', 0)} 项重大缺陷，内部控制体系未能合理保证控制目标的实现。"
+            if summary.get("重大缺陷", 0) > 0
+            else (f"存在 {summary.get('重要缺陷', 0)} 项重要缺陷，内部控制体系存在显著薄弱环节，需限期整改。"
+                  if summary.get("重要缺陷", 0) > 0
+                  else "未发现重大或重要缺陷，内部控制体系运行基本有效。"))
+    else:
+        rating = "无法评定"
+        rating_basis = (
+            "输入不足以支撑结论："
+            + "；".join(sufficiency.get("limitations") or [])
+            + "。本报告仅反映已取得输入范围内的检查情况，"
+              "不得据此认定内部控制体系有效；未发现的缺陷不等于不存在。")
+    if scope_note:
+        rating_basis = scope_note + rating_basis
+    return rating, rating_basis
+
+
+# ----------------------------------------------------------------------------
+# W7：输入充分性评估 —— 防止"没查到"被当成"没问题"
+# ----------------------------------------------------------------------------
+
+# 覆盖率低于此比例时，结论不得表述为"体系有效"
+COVERAGE_MIN_FOR_CONCLUSION = 0.3
+
+
+def assess_input_sufficiency(case: Dict[str, Any], scope: Dict[str, Any]) -> Dict[str, Any]:
+    """评估本次检查的输入是否足以支撑结论。
+
+    这是防"假阴性"的闸门：问卷只答了 69 项里的 2 项、什么资料都没上传，
+    却得出"内部控制体系运行基本有效"——这不是结论，是没查。
+    此时必须显式给出"无法评定"，而不是用 0 发现反推有效。
+    """
+    q = case.get("questionnaire") or {}
+    if not isinstance(q, dict):
+        q = {}
+    known = _scoped_keys(case)
+    answered = [k for k in q if k in known and str(q[k] or "").strip()]
+    rate = (len(answered) / len(known)) if known else 0.0
+
+    docs = [f for f in (case.get("uploaded_files") or []) if f]
+    interviews = [r for r in (case.get("interview_records") or []) if r]
+    materials = scope.get("materials_completeness") or "0/13"
+    try:
+        provided_n = int(str(materials).split("/")[0])
+        total_n = int(str(materials).split("/")[1])
+        material_rate = provided_n / total_n if total_n else 0.0
+    except (ValueError, IndexError):
+        provided_n, total_n, material_rate = 0, 13, 0.0
+
+    has_any_input = bool(answered or docs or interviews or provided_n)
+    limitations: List[str] = []
+    if not has_any_input:
+        limitations.append("未取得任何有效输入（问卷未作答、无上传资料、无访谈记录）")
+    if not answered:
+        limitations.append("问卷无有效作答，无法开展控制测试")
+    elif rate < COVERAGE_MIN_FOR_CONCLUSION:
+        limitations.append(
+            f"问卷覆盖率仅 {rate:.0%}（{len(answered)}/{len(known)}），"
+            f"远低于可下结论的 {COVERAGE_MIN_FOR_CONCLUSION:.0%} 门槛")
+    if not docs and not interviews:
+        limitations.append("无文档或访谈佐证，证据仅来自被检查方自述")
+    if material_rate < 0.5:
+        limitations.append(f"输入资料完备性 {materials}，不足一半")
+
+    if not has_any_input:
+        verdict = "严重不足"
+    elif (not answered) or rate < COVERAGE_MIN_FOR_CONCLUSION:
+        verdict = "不足"
+    elif material_rate < 0.5 or (not docs and not interviews):
+        verdict = "基本充分"
+    else:
+        verdict = "充分"
+
+    return {
+        "answered_count": len(answered),
+        "known_key_count": len(known),
+        "coverage_rate": round(rate, 3),
+        "materials_completeness": materials,
+        "materials_provided": provided_n,
+        "document_evidence": len(docs),
+        "interview_evidence": len(interviews),
+        "verdict": verdict,
+        "can_conclude": has_any_input and bool(answered)
+        and rate >= COVERAGE_MIN_FOR_CONCLUSION,
+        "limitations": limitations,
+    }
 
 
 # ----------------------------------------------------------------------------
@@ -796,7 +919,19 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         "business_type": case.get("business_type", ""),
     })
     unrecognized = unrecognized_question_keys(case)
-    answered = {k for k in (case.get("questionnaire") or {}) if k in QUESTIONNAIRE_KEYS}
+    scoped_keys = _scoped_keys(case)
+    answered = {k for k in (case.get("questionnaire") or {}) if k in scoped_keys}
+    sufficiency = assess_input_sufficiency(case, scope)
+    # 检查范围：声明了域就是"专项检查"，结论只对声明范围负责
+    scoped = _plugins.resolve_domains(case.get("check_domains"))
+    scope_note = ""
+    if scoped:
+        scope_note = ("本次为专项检查，范围为："
+                      + "、".join(p.name for p in scoped)
+                      + f"（共 {len(scoped_keys)} 项检查点）。结论仅对该范围有效，"
+                        "未纳入范围的领域未作检查，不构成对其有效性的结论。")
+
+    rating, rating_basis = decide_effectiveness(summary, sufficiency, scope_note)
     result = {
         "scope": scope,
         "findings_count": len(findings),
@@ -805,9 +940,12 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         "questionnaire_coverage": {
             "recognized_keys": sorted(answered),
             "unrecognized_keys": unrecognized,
-            "known_key_count": len(QUESTIONNAIRE_KEYS),
+            "known_key_count": len(scoped_keys),
             "unrecognized_count": len(unrecognized),
         },
+        "check_domains": ([p.id for p in scoped] if scoped
+                          else list(_plugins.domain_ids())),
+        "scope_note": scope_note,
         # 检查覆盖面披露：本次实际生效的检查域与所依据的权威文件
         "check_coverage": {
             "plugin_stats": _plugins.coverage_stats(),
@@ -818,13 +956,10 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         "sampling": sampling,
         "defect_table": defects,
         "defect_summary": summary,
-        "effectiveness_rating": ("无效" if summary.get("重大缺陷", 0) > 0
-                                  else ("一般" if summary.get("重要缺陷", 0) > 0 else "有效")),
-        "effectiveness_basis": (f"存在 {summary.get('重大缺陷', 0)} 项重大缺陷，内部控制体系未能合理保证控制目标的实现。"
-                                if summary.get("重大缺陷", 0) > 0
-                                else (f"存在 {summary.get('重要缺陷', 0)} 项重要缺陷，内部控制体系存在显著薄弱环节，需限期整改。"
-                                      if summary.get("重要缺陷", 0) > 0
-                                      else "未发现重大或重要缺陷，内部控制体系运行基本有效。")),
+        "effectiveness_rating": rating,
+        "effectiveness_basis": rating_basis,
+        # 输入充分性：结论可信度的前置条件，报告须一并披露
+        "input_sufficiency": sufficiency,
         "remediation_measures": measures,
         "verification": verification,
         "policy_alerts": policy_alerts,

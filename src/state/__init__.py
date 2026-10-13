@@ -190,6 +190,13 @@ class ComplianceCheckState(TypedDict):
     org_structure: str                       # 组织架构描述
     # ---- 行业标准输入资料（15 项，未提供的自动标记为"缺失"） ----
     input_materials: Dict[str, str]          # {材料key: 文字描述/内容}
+    # ---- W7：检查范围与结论可信度 ----
+    # 未声明的键会被图丢弃，导致同一输入在图链路与确定性引擎链路结论不一致
+    check_domains: Optional[List[str]]       # 本次专项检查的业务域（插件 id），空=全部
+    input_sufficiency: Optional[Dict[str, Any]]  # 输入充分性（结论可信度的前置条件）
+    scope_note: Optional[str]                # 专项检查范围声明
+    check_coverage: Optional[Dict[str, Any]]     # 检查覆盖面披露（生效插件 + 依据）
+    questionnaire_coverage: Optional[Dict[str, Any]]  # 问卷覆盖率披露（识别项/未识别项）
 
 
 __all__ = [

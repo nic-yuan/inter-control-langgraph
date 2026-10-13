@@ -154,6 +154,23 @@ def _extract_questionnaire(form: dict) -> dict:
     return q
 
 
+def _extract_check_domains(form: dict) -> list:
+    """提取本次检查的业务域。
+
+    全部勾选或全不勾选 → 返回空列表（表示全部生效域），避免"勾了全部"
+    被当成"只查这些"而把后续新增域排除在外。
+    """
+    from src import plugins as _plugins
+    raw = form.getlist("check_domains") if hasattr(form, "getlist") else []
+    if isinstance(raw, str):
+        raw = [x.strip() for x in raw.split(",") if x.strip()]
+    picked = {str(x).strip() for x in raw if str(x).strip()}
+    all_ids = set(_plugins.domain_ids())
+    if not picked or picked >= all_ids:
+        return []
+    return sorted(picked)
+
+
 def _build_case(form: dict, uploaded_files: dict = None, uploaded_interviews: list = None) -> dict:
     platforms = form.getlist("platforms") if hasattr(form, "getlist") else form.get("platforms", [])
     if isinstance(platforms, str):
@@ -169,6 +186,8 @@ def _build_case(form: dict, uploaded_files: dict = None, uploaded_interviews: li
         "platforms": platforms or ["Temu"],
         "markets": markets or ["美国", "欧洲"],
         "has_existing_system": str(form.get("has_existing_system", "")) == "on",
+        # 检查域：未勾选任何域时留空=全部生效域
+        "check_domains": _extract_check_domains(form),
         "as_of": "2026-07-13",
         "employee_count": form.get("employee_count", ""),
         "annual_revenue": form.get("annual_revenue", ""),
@@ -221,16 +240,34 @@ def _render_questionnaire_section() -> str:
     for b in bank:
         groups.setdefault(b["plugin_name"], []).append(b)
     total = len(bank)
+    dom_ids = [pid for pid in {b["plugin_id"] for b in bank}]
     html = [
         '    <div class="section">',
         f'      <h3>第二层：控制现状问卷（{total} 项，按检查域分组）</h3>',
         '      <p style="font-size:11px;color:#9ca3af;margin:0 0 6px">'
         '请逐一回答，用于风险识别与控制测试。<b>留空视为未回答</b>，'
         '不会据此认定缺陷；未回答项越多，检查覆盖面越低。</p>',
+        '      <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px;margin-bottom:8px;background:#f9fafb">',
+        '        <div style="font-size:12px;font-weight:600;margin-bottom:4px">'
+        '检查范围（专项检查请只勾选本次要查的域）</div>',
+        '        <div style="font-size:11px;color:#6b7280;margin-bottom:6px">'
+        '结论只对勾选范围内的域负责；覆盖率按范围内题目计算。'
+        '勾选全部即为全面检查，需回答足够多的题目才能得出整体结论。</div>',
+        '        <div class="row">',
+    ]
+    for pid in dom_ids:
+        label = next((b["plugin_name"] for b in bank if b["plugin_id"] == pid), pid)
+        html.append(f'          <label class="chk"><input type="checkbox" '
+                    f'name="check_domains" value="{pid}" checked '
+                    f'onchange="_toggleDomain(\'{pid}\',this.checked)">{label}</label>')
+    html += [
+        '        </div>',
+        '      </div>',
     ]
     for pname, items in groups.items():
         std = items[0].get("standard_ref", "")
-        html.append(f'      <details style="margin-bottom:6px">')
+        pid = items[0]["plugin_id"]
+        html.append(f'      <details id="dom-{pid}" data-domain="{pid}" style="margin-bottom:6px">')
         html.append(f'      <summary style="font-size:12px;font-weight:600;cursor:pointer;'
                     f'color:#374151">{pname}（{len(items)} 项）'
                     f'<span style="font-weight:400;color:#9ca3af"> · {std}</span></summary>')
@@ -457,6 +494,7 @@ def api_prefill():
         "markets": template.get("markets", []),
         "questionnaire": template.get("questionnaire", {}),
         "questionnaire_preset": normalize_answers(template.get("questionnaire", {})),
+        "check_domains": template.get("check_domains", []),
         "input_materials": template.get("input_materials", {}),
         "common_weaknesses": template.get("common_weaknesses", []),
     })
@@ -963,9 +1001,16 @@ function buildFormData(){
   document.querySelectorAll("input[name=platforms]:checked").forEach(c=>fd.append("platforms",c.value));
   document.querySelectorAll("input[name=markets]:checked").forEach(c=>fd.append("markets",c.value));
   // 问卷字段：由插件题库动态生成，遍历 q_ 前缀的 select
+  // 只提交处于已勾选检查域内的题目，未勾选域的回答不参与结论
   document.querySelectorAll("select[name^='q_']").forEach(e=>{
-    if(e.value) fd.set(e.name, e.value);
+    let dom=e.closest("details[data-domain]");
+    let on=dom?dom.getAttribute("data-on")!=="0":true;
+    if(on && e.value) fd.set(e.name, e.value);
   });
+  // 检查域（未勾选任何域时视为全部）
+  let doms=[];
+  document.querySelectorAll("input[name=check_domains]").forEach(c=>{if(c.checked)doms.push(c.value)});
+  doms.forEach(d=>fd.append("check_domains",d));
   // 行业标准输入资料
   ["org_chart","job_description","policy_manual","business_process","major_decision_rules",
    "contract_registry","asset_inventory","budget_execution","bank_reconciliation",
@@ -973,6 +1018,14 @@ function buildFormData(){
    .forEach(n=>{let e=document.querySelector(`textarea[name=input_${n}]`);if(e)fd.set(`input_${n}`,e.value)});
   _uploadedFiles.forEach(f=>fd.append("files",f));
   return fd;
+}
+
+function _toggleDomain(pid,on){
+  let d=document.getElementById("dom-"+pid);
+  if(!d)return;
+  d.setAttribute("data-on",on?"1":"0");
+  d.style.display=on?"":"none";
+  d.querySelectorAll("select[name^='q_']").forEach(e=>{if(!on)e.value=""});
 }
 
 function _renderHitl(interrupts){
@@ -1093,6 +1146,15 @@ async function autoPrefill(){
       document.querySelectorAll("input[name=markets]").forEach(c=>{
         c.checked=j.markets.includes(c.value);
         if(c.checked)c.closest("label").classList.add("prefill-flash");
+      });
+    }
+
+    // 检查域：模板只预填了部分域的题目，本次即按这些域的专项检查下结论
+    let doms=j.check_domains||[];
+    if(doms.length){
+      document.querySelectorAll("input[name=check_domains]").forEach(c=>{
+        let on=doms.includes(c.value);
+        c.checked=on; _toggleDomain(c.value,on);
       });
     }
 

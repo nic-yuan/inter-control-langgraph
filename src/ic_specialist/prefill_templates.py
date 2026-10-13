@@ -534,9 +534,24 @@ def get_prefill_template(business_type: str) -> Dict[str, Any]:
         business_type: 业务类型（与下拉选项一致）
 
     Returns:
-        预填模板 dict，包含 questionnaire/input_materials/main_business 等。
+        预填模板 dict，包含 questionnaire/input_materials/main_business 等，
+        以及由问卷键反推的 `check_domains`（本次专项检查的域）。
         未匹配的行业返回通用空模板。
     """
+    tpl = _match_template(business_type)
+    # 声明检查域：模板只预填了这些域的题目，本次就按这些域的专项检查来下结论。
+    # 否则用全部 69 项做分母，预填 12 题永远算"覆盖率过低、无法评定"。
+    try:
+        from src.plugins import infer_domains
+        tpl = dict(tpl)
+        tpl["check_domains"] = infer_domains((tpl.get("questionnaire") or {}).keys())
+    except Exception:
+        pass
+    return tpl
+
+
+def _match_template(business_type: str) -> Dict[str, Any]:
+    """按业务类型匹配模板（不含域推断，便于单独测试）。"""
     # 精确匹配
     if business_type in PREFILL_TEMPLATES:
         return PREFILL_TEMPLATES[business_type]
