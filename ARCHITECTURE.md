@@ -69,6 +69,7 @@ specialist_scope (S0 立项+S1 了解)
 | `schemas/` | **W2**：12 份 draft-07 输出契约，全部 `additionalProperties:false` |
 | `src/guardrails/` | **W2**：护栏规则集——`schemas`（加载/校验）、`redlines`（三条红线）、`contracts`（insufficient/partial 契约）、`refusal`（拒绝/拿不准清单）、`policy`（统一入口 `screen()`） |
 | `src/metrics/` | **W2**：纯计算量化公式——`risk_scoring`（健全度分）、`disposition`（定级与处置）、`risk_index`（风险综合指数） |
+| `src/safety/` | **W3**：ARS 安全层——`sanitize`（门1 输入消毒）、`gate`（总闸编排）、`critic`（门4 独立复核评分）、`resolver`（门5 封印）、`citation_check`（自由文本引用核验）；另 `schemas/specialist_result.schema.json` 描述基座内部产出 |
 
 ### 5.1 护栏层与量化层要点（W2）
 
@@ -87,6 +88,28 @@ specialist_scope (S0 立项+S1 了解)
 LLM 不得改写或弱化；内控域取值须与 `src/guardrails/policy.py::GUARDRAILS_STATEMENT` 逐字一致
 （由 `test_w2_schemas.py` 断言防漂移）。
 
+### 5.2 安全层（W3）
+
+**五道门**：不可信输入 → `[1 消毒]` → `[2 LLM 生成]` → `[3 Schema 强校验]` → `[4 Critic 复核]` → `[5 封印]`
+
+| 门 | 模块 | 要点 |
+|---|---|---|
+| 1 | `safety/sanitize.py` | 注入特征检测 + **结构隔离** + 截断。**不做字符过滤**——源实现（版本 D）的 ASCII 白名单会把中文正文清空 |
+| 3 | `llm/deepseek_client.chat_json(schema=...)` | 校验失败时把**具体错误**回灌给模型重试；`on_schema_fail` 可选 raise/annotate |
+| 4 | `safety/critic.py` | 独立复核，可信源是**制度库原文 + 已确认证据**；0-10 分，`<4` 打回、`<3` 或争议 `>3` 升人工、`>=6` 放行 |
+| 5 | `safety/resolver.py` | 护栏声明不可覆盖；局限性缺失时强制补齐；**阻断也照样封印**，绝不产出裸输出 |
+
+**guardrails 与 safety 的分工**：`guardrails` 是规则库（可单独调用），`safety` 是把规则串成强制门的执行链路。
+前者做二进制 PASS/FAIL 判定，后者做评分与升级决策，不重复实现。
+
+**两类输出各用一套 Schema**（混用必然失败）：
+`specialist_result`（基座 `run_specialist_graph` 内部产出，含各阶段 Markdown）与
+`specialist_report`（对外交付的结构化报告，严格）。`_assemble()` 已写入 `output_type` 供自动匹配。
+
+**自由文本走不了结构化红线**：`llm_followup_node` 产出的是 Markdown，
+由 `safety/citation_check.py` 抽取书名号标题与文号回制度库核对，疑似编造时附加警示段落。
+文号未匹配判"疑似编造"，标题未匹配仅提示——企业自有制度本就不在库中。
+
 ## 6. 产出物
 
 S0 检查方案、S3 三份底稿（RCM / 穿行 / 抽样）、S4 缺陷认定表、S5 整改手册、
@@ -98,9 +121,10 @@ S6 整改验证、S7 报告 + 管理层回复 + 整改跟踪台账、S8 制度�
 - `DEFECT_SPECIFIC_REMEDIATION` 按完整缺陷字符串精确匹配，脆弱
 - 行业路由"先匹配先赢"，优先级不可外部配置
 - `src/workflow/approval.py`（三级审批）仍未接入图
-- ARS 安全层（输入沙箱 / Critic 复核）尚未接入，计划于 W3；Schema 校验与护栏声明已在 W2 就绪
-- 护栏层目前是"出口校验"：调用方需主动调用 `guardrails.screen()` 才会生效，
-  尚未强制挂在 `deepseek_client.chat_json()` 出口（W3 处理）
+- ARS 五道门已在 W3 建成，但**尚未全局强制**：`chat_json(schema=)` 与 `chat(sanitize_user=)`
+  默认关闭（只为不可信入口显式开启），调用方不传参仍可绕过门 1/门 3
+- Critic 的完整性闸门仅实现 mode1/2/3/4，mode5-7（缺口当创新 / 虚构流程 / 视角锁死）仍为 `NOT_CHECKED`
+- 安全组件异常时被 `except` 吞掉并跳过（如引用核验失败），是"可用优先"的取舍，需监控补日志告警
 - `refusal.py` 的关键词匹配存在误拒绝风险，当前策略是"漏拒绝优于误拒绝"，
   仅匹配明确行为意图，不做模糊语义判断
 

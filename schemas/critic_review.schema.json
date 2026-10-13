@@ -63,7 +63,8 @@
           "account": {
             "type": "string",
             "maxLength": 64,
-            "pattern": "^[A-Za-z0-9._:-]+$"
+            "pattern": "^[A-Za-z0-9._:\\u4e00-\\u9fff-]+$",
+            "description": "复核对象标识。GL域为科目号，内控域为缺陷编号/证据编号/检查项"
           },
           "original_variance": {
             "type": "number",
@@ -94,13 +95,18 @@
           "critic_proposed_cause": {
             "type": "string",
             "maxLength": 32,
-            "enum": ["temporal_cutoff", "system_drift", "reclass", "timing", "duplicate", "missing", "unknown", "reader_error"]
+            "enum": [
+              "temporal_cutoff", "system_drift", "reclass", "timing",
+              "duplicate", "missing", "unknown", "reader_error",
+              "evidence_insufficient", "citation_unverified", "severity_mismatch",
+              "scope_gap", "conclusion_overreach", "source_unofficial"
+            ],
+            "description": "前8项为GL对账域原始取值，后6项为内控域扩充"
           },
           "devil_advocate_challenge": {
             "type": "string",
             "maxLength": 500,
-            "pattern": "^[A-Za-z0-9\\s.,:;()_-]*$",
-            "description": "魔鬼代言人质疑意见"
+            "description": "魔鬼代言人质疑意见。原Schema限制为ASCII字符，中文质疑无法写入，已放宽"
           },
           "evidence_sources": {
             "type": "array",

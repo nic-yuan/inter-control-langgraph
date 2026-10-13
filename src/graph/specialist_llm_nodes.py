@@ -560,10 +560,31 @@ def llm_followup_node(state: ComplianceCheckState) -> Dict[str, Any]:
             temperature=0.3, max_tokens=8192,
         )
         logger.info("LLM 报告润色完成：%d 字", len(report))
-        return {"specialist_report": report}
+        # W3：自由文本报告走不了结构化红线（R1 只管 defects[].basis），
+        # 改为文本引用核验——LLM 润色最典型的失效就是编造制度名称与文号。
+        return {"specialist_report": _with_citation_warning(report)}
     except Exception as e:
         logger.warning("LLM 报告润色失败: %s，回退确定性模板", e)
         return {}
+
+
+def _with_citation_warning(report: str) -> str:
+    """对 LLM 报告做制度引用核验，发现疑似编造时附加警示段落。
+
+    核验失败（模块不可用）时原样返回，绝不因安全组件异常吞掉报告。
+    """
+    if not report:
+        return report
+    try:
+        from ..safety.citation_check import screen_text, render_warning
+        screen = screen_text(report)
+        warning = render_warning(screen)
+        if warning:
+            logger.warning("报告引用核验：疑似编造文号 %d 处", len(screen.fabricated))
+            return report + warning
+    except Exception as e:      # 安全组件异常不得影响主流程
+        logger.warning("报告引用核验失败（已跳过）: %s", e)
+    return report
 
 
 # ---------------------------------------------------------------------------

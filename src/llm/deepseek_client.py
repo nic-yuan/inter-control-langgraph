@@ -72,17 +72,61 @@ def chat(
     temperature: float = 0.3,
     max_tokens: int = 4096,
     model: str = "",
+    sanitize_user: bool = False,
+    sanitize_tag: str = "INPUT",
 ) -> str:
-    """通用对话，返回纯文本。"""
+    """通用对话，返回纯文本。
+
+    Args:
+        sanitize_user: 是否对 role=user 的消息做消毒与结构隔离（ARS 门 1）。
+            默认 False —— 系统自建的提示词是可信的，无需包裹；
+            仅在内容来自外部（上传文件、问卷填写、访谈记录）时应置 True，
+            由 `analyze_documents` / `analyze_interview_records` 等入口显式开启。
+        sanitize_tag: 边界标签名，用于区分多个不可信来源。
+    """
     model = model or _default_model()
     client = _get_client()
+
+    msgs = messages
+    if sanitize_user:
+        msgs = _sanitize_messages(messages, tag=sanitize_tag)
+
     resp = client.chat.completions.create(
         model=model,
-        messages=messages,
+        messages=msgs,
         temperature=temperature,
         max_tokens=max_tokens,
     )
     return resp.choices[0].message.content or ""
+
+
+def _sanitize_messages(
+    messages: List[Dict[str, str]],
+    *,
+    tag: str = "INPUT",
+) -> List[Dict[str, str]]:
+    """对 role=user 的消息做不可信输入包裹（system / assistant 不动）。
+
+    命中注入特征时只记录告警，不阻断——阻断由上层 `GatePolicy` 决定，
+    避免在这一层误伤正常业务文本（审计场景漏放优于误拒）。
+    """
+    from src.safety.sanitize import wrap_untrusted
+
+    out: List[Dict[str, str]] = []
+    for m in messages or []:
+        if not isinstance(m, dict):
+            out.append(m)
+            continue
+        if m.get("role") == "user" and isinstance(m.get("content"), str):
+            res = wrap_untrusted(m["content"], tag=tag)
+            if res.suspicious:
+                cats = sorted({h.category for h in res.hits})
+                logger.warning("不可信输入命中指令注入特征：%s（%d 处），已做结构隔离",
+                              ",".join(cats), len(res.hits))
+            out.append({"role": "user", "content": res.text})
+        else:
+            out.append(m)
+    return out
 
 
 def chat_json(
@@ -92,8 +136,30 @@ def chat_json(
     max_tokens: int = 4096,
     model: str = "",
     max_retries: int = 2,
+    schema: Optional[str] = None,
+    on_schema_fail: str = "raise",
+    sanitize_user: bool = False,
+    sanitize_tag: str = "INPUT",
 ) -> Dict[str, Any]:
-    """对话并要求 JSON 输出。自动追加 JSON 指令，内置重试。"""
+    """对话并要求 JSON 输出。自动追加 JSON 指令，内置重试。
+
+    Args:
+        schema: 可选。`schemas/` 下的 Schema 名（如 "specialist_report"、
+            "risk_assessment"）。传入后出口强制校验：不合规会把**具体错误**
+            回灌给模型重试，重试用尽后按 `on_schema_fail` 处理。
+            这是 ARS 门 3（Schema 双重校验）。
+        on_schema_fail:
+            - "raise"（默认）：抛出 ValueError，错误串含 Schema 校验明细
+            - "annotate"：不抛出，在返回值中附加 `_schema_validation`
+              字段（passed=False + errors），由调用方决定是否降级使用
+        sanitize_user: 透传给 `chat()`，见其说明。
+
+    Note:
+        不传 schema 时行为与此前完全一致，无回归风险。
+    """
+    if on_schema_fail not in ("raise", "annotate"):
+        raise ValueError(f"on_schema_fail 必须是 raise/annotate，收到 {on_schema_fail!r}")
+
     msgs = list(messages)
     msgs.append({
         "role": "system",
@@ -101,24 +167,60 @@ def chat_json(
     })
 
     last_error = None
+    last_schema_errors: List[str] = []
     for attempt in range(max_retries + 1):
         try:
-            text = chat(msgs, temperature=temperature, max_tokens=max_tokens, model=model)
+            text = chat(msgs, temperature=temperature, max_tokens=max_tokens, model=model,
+                        sanitize_user=sanitize_user, sanitize_tag=sanitize_tag)
             text = text.strip()
             if text.startswith("```"):
                 lines = text.split("\n")
                 text = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
-            return json.loads(text)
-        except (json.JSONDecodeError, Exception) as e:
+            data = json.loads(text)
+
+            if schema:
+                ok, errors = validate_against_schema(data, schema)
+                if not ok:
+                    last_schema_errors = list(errors or [])
+                    raise ValueError(
+                        f"输出不符合 Schema『{schema}』："
+                        + "；".join(last_schema_errors[:5])
+                    )
+            return data
+        except (json.JSONDecodeError, ValueError, Exception) as e:
             last_error = e
             logger.warning("chat_json 第 %d/%d 次解析失败: %s", attempt + 1, max_retries + 1, e)
             if attempt < max_retries:
+                # 把具体错误回灌给模型，比笼统的"格式有误"修复率高得多
+                hint = str(e)[:600]
+                if last_schema_errors:
+                    hint = "Schema 校验未通过，请修正以下问题：\n" + "\n".join(
+                        f"- {x}" for x in last_schema_errors[:8])
                 msgs.append({
                     "role": "user",
-                    "content": "上一次输出 JSON 格式有误，请严格按照 JSON 格式重新输出。",
+                    "content": f"上一次输出不合格：{hint}\n请严格按照要求的 JSON 结构与字段类型重新输出。",
                 })
 
+    if on_schema_fail == "annotate":
+        return {
+            "_schema_validation": {
+                "passed": False,
+                "schema": schema,
+                "errors": last_schema_errors[:10],
+                "last_error": str(last_error)[:300],
+            }
+        }
     raise ValueError(f"chat_json 重试 {max_retries + 1} 次后仍失败: {last_error}")
+
+
+def validate_against_schema(data: Dict[str, Any], schema: str):
+    """对一份数据做 Schema 校验。返回 (ok, errors)。
+
+    抽成函数是为了让 `chat_json` 与 `src.safety.gate` 共用同一套校验入口，
+    避免两处实现对 Schema 名的解析方式不一致。
+    """
+    from src.guardrails.schemas import validate_output
+    return validate_output(data, schema)
 
 
 def chat_text(
@@ -183,10 +285,11 @@ def analyze_documents(documents: Dict[str, str]) -> Dict[str, Any]:
     logger.info("开始分析 %d 份文档，总字数约 %d", len(documents), len(user_msg))
 
     try:
+        # 上传文件是不可信源，开启 ARS 门 1（结构隔离 + 注入检测）
         result = chat_json([
             {"role": "system", "content": DOC_ANALYSIS_SYSTEM},
             {"role": "user", "content": user_msg},
-        ])
+        ], sanitize_user=True, sanitize_tag="UPLOADED_DOC")
         logger.info("文档分析完成：已识别控制 %d 项，缺口 %d 项，风险信号 %d 条",
                     len(result.get("existing_controls", [])),
                     len(result.get("control_gaps", [])),
@@ -321,10 +424,11 @@ def analyze_interview_records(records: List[Dict[str, str]]) -> Dict[str, Any]:
     logger.info("开始分析 %d 条访谈记录", len(records))
 
     try:
+        # 访谈回答由被访谈人提供，属不可信源，开启 ARS 门 1
         result = chat_json([
             {"role": "system", "content": INTERVIEW_ANALYSIS_SYSTEM},
             {"role": "user", "content": user_msg},
-        ])
+        ], sanitize_user=True, sanitize_tag="INTERVIEW_ANSWER")
         logger.info("访谈记录分析完成：发现控制证据 %d 项，控制缺陷 %d 项",
                     len(result.get("control_evidence", [])),
                     len(result.get("findings", [])))

@@ -697,7 +697,28 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "verification_total": (state.get("verification") or {}).get("total", 0),
         "verification_closed": (state.get("verification") or {}).get("closed", 0),
     }
-    return {"summary": summary, "docs": docs}
+    # 信封字段：让结果自描述，供安全层自动匹配 Schema（specialist_result）。
+    # 附加 defect_table / scope 等明细是为了让 Critic 与人工审批清单能读到缺陷，
+    # 原先只回 summary+docs 时安全层无法逐条复核。
+    # 纯增量，现有调用方读 result["summary"] / result["docs"] 不受影响。
+    return {
+        "output_type": "specialist_result",
+        "schema_version": "1.0.0",
+        "generated_at": _now_iso(),
+        "status": "ok",
+        "summary": summary,
+        "docs": docs,
+        "scope": state.get("scope") or {},
+        "defect_table": state.get("defect_table") or [],
+        "defects": state.get("defect_table") or [],
+        "remediation_measures": state.get("remediation_measures") or [],
+        "verification": state.get("verification") or {},
+        "policy_alerts": state.get("policy_alerts") or [],
+        "effectiveness_rating": state.get("effectiveness_rating", ""),
+        "effectiveness_basis": state.get("effectiveness_basis", ""),
+        "findings_count": state.get("findings_count", 0),
+        "defect_summary": state.get("defect_summary") or {},
+    }
 
 
 def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,

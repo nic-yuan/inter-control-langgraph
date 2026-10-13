@@ -363,5 +363,75 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
     if "ic_system_doc" in result:
         lines += ["## 五、内控制度建设", "", "- 标的公司暂无内控制度，已按业务类型与适用标准生成《内部控制系统制度》（见附件）。", ""]
     lines.append("---")
-    lines.append("> 本报告由内控专项检查引擎生成，缺陷分级为企业自评口径；重大合规事项请以官方规则及专业人士意见为准。")
+    lines.append(render_guardrails_block(result))
     return "\n".join(lines)
+
+
+def render_guardrails_block(result: Dict[str, Any]) -> str:
+    """AI 护栏声明 + 人工审批清单 + 局限性（ARS Resolver 的落地）。
+
+    无论 result 是否经过 `safety.resolver.seal()` 都会输出声明——
+    沿用 D 的设计：Schema 校验失败也绝不产出"裸报告"。
+    已封印时额外输出人工审批清单与复核结论。
+    """
+    try:
+        from ..safety.resolver import (
+            GUARDRAILS_STATEMENT, collect_human_approval_items, is_sealed,
+            DEFAULT_SCOPE_LIMITATIONS, DEFAULT_ACCURACY_LIMITATIONS,
+        )
+    except Exception:      # 安全层不可用时至少保留固定声明
+        return (
+            "> 本报告由内控专项检查引擎生成，缺陷分级为企业自评口径；"
+            "重大合规事项请以官方规则及专业人士意见为准。"
+        )
+
+    lines = ["> 本报告由内控专项检查引擎生成，缺陷分级为企业自评口径；重大合规事项请以官方规则及专业人士意见为准。", ""]
+    lines += ["## AI 护栏声明", ""]
+    for seg in _split_statement(GUARDRAILS_STATEMENT):
+        lines.append(f"- {seg}")
+
+    # 局限性
+    lim = result.get("limitations") if isinstance(result.get("limitations"), dict) else {}
+    scope_lims = lim.get("scope_limitations") or DEFAULT_SCOPE_LIMITATIONS
+    acc_lims = lim.get("accuracy_limitations") or DEFAULT_ACCURACY_LIMITATIONS
+    if scope_lims or acc_lims:
+        lines += ["", "### 局限性", ""]
+        for x in scope_lims:
+            lines.append(f"- **范围限制**：{x}")
+        for x in acc_lims:
+            lines.append(f"- **准确性限制**：{x}")
+
+    # 人工审批清单
+    approvals = []
+    if is_sealed(result):
+        approvals = (result.get("guardrails") or {}).get("human_approval_required_items") or []
+    else:
+        approvals = collect_human_approval_items(result)
+    if approvals:
+        lines += ["", "### 须人工确认事项", ""]
+        for a in approvals[:20]:
+            lines.append(f"- [{a.get('item_type','')}｜{a.get('approval_role','')}] {a.get('description','')}")
+
+    # 复核结论
+    crit = (result.get("guardrails") or {}).get("critic_review") if is_sealed(result) else None
+    if crit:
+        lines += ["", "### 独立复核结论", ""]
+        lines.append(f"- 复核状态：{crit.get('review_status','')}（评分 {crit.get('overall_score','')}/10）")
+        if crit.get("requires_human_review"):
+            lines.append(f"- **须人工复核**：{crit.get('human_review_reason','')}")
+
+    return "\n".join(lines)
+
+
+def _split_statement(statement: str) -> List[str]:
+    """把护栏声明按 'N.' 拆成条目，便于 Markdown 渲染。
+
+    声明形如「【AI护栏声明】1. …；2. …；3. …；4. …。」，
+    条目间用的是中文分号而非句号，因此按数字序号切分而不是按句号。
+    """
+    import re as _re
+    body = _re.sub(r"^【[^】]*】", "", statement or "").strip()
+    parts = _re.split(r"\s*(?=\d+\.\s)", body)
+    out = [p.strip().rstrip("；").strip() for p in parts if p.strip()]
+    # 拆分失败时整体返回，避免丢内容
+    return out or [statement]

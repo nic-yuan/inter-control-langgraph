@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Specialist Check Internal Result",
+  "description": "专项检查内部工作产物（基座 run_specialist_graph 的真实产出）。与 specialist_report 的区别：本 Schema 描述『内部结果』，含各阶段 Markdown 文档；specialist_report 描述『对外交付的结构化报告』，字段严格。两者不可混用——内部结果套严格契约会必然失败。",
+  "type": "object",
+  "required": ["output_type", "schema_version", "generated_at", "status", "summary", "docs"],
+  "additionalProperties": false,
+  "properties": {
+    "output_type": {
+      "const": "specialist_result",
+      "description": "固定标识，供 validate_output 自动匹配 Schema"
+    },
+    "schema_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16
+    },
+    "generated_at": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "生成时间（ISO8601）"
+    },
+    "status": {
+      "enum": ["ok", "insufficient", "partial", "error"],
+      "description": "整体状态。资料不足时为 insufficient，供 R2 红线收紧置信度"
+    },
+    "summary": {
+      "type": "object",
+      "required": ["company", "use_llm", "findings"],
+      "additionalProperties": false,
+      "properties": {
+        "company": {"type": ["string", "null"], "maxLength": 128},
+        "use_llm": {
+          "type": "boolean",
+          "description": "False 表示全链路零 LLM 调用，结果可离线复现"
+        },
+        "evidence_skipped": {
+          "type": "array",
+          "items": {"type": "string", "maxLength": 200},
+          "description": "因确定性模式或模块不可用而跳过的环节，必须向使用者披露"
+        },
+        "findings": {"type": "integer", "minimum": 0},
+        "major": {"type": "integer", "minimum": 0},
+        "important": {"type": "integer", "minimum": 0},
+        "general": {"type": "integer", "minimum": 0},
+        "effectiveness": {"type": "string", "maxLength": 32},
+        "ic_built": {"type": "boolean"},
+        "policy_count": {"type": "integer", "minimum": 0},
+        "verification_total": {"type": "integer", "minimum": 0},
+        "verification_closed": {"type": "integer", "minimum": 0}
+      }
+    },
+    "docs": {
+      "type": "object",
+      "description": "各阶段产出的 Markdown 文档，键为阶段名（scope/rcm/walkthrough/sampling/defect_table/remediation/verification/report/policy 等）",
+      "additionalProperties": {"type": "string"}
+    },
+    "scope": {"type": "object"},
+    "defect_table": {
+      "type": "array",
+      "items": {"type": "object"}
+    },
+    "defects": {
+      "type": "array",
+      "description": "defect_table 的契约侧别名，供安全层与对外导出复用",
+      "items": {"type": "object"}
+    },
+    "remediation_measures": {"type": "array", "items": {"type": "object"}},
+    "verification": {"type": "object"},
+    "policy_alerts": {"type": "array", "items": {"type": "object"}},
+    "effectiveness_rating": {"type": "string", "maxLength": 32},
+    "effectiveness_basis": {"type": "string"},
+    "findings_count": {"type": "integer", "minimum": 0},
+    "defect_summary": {"type": "object"},
+    "guardrails": {"type": "object"},
+    "limitations": {"type": "object"},
+    "audit_trail": {"type": "object"}
+  }
+}
