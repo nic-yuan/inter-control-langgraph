@@ -56,6 +56,9 @@ from src.ic_specialist.director import (
     grade_findings,
     build_remediation,
     build_verification,
+    unrecognized_question_keys,
+    build_evidence_registry,
+    QUESTIONNAIRE_KEYS,
     build_ic_system,
 )
 from src.ic_specialist.templates import (
@@ -319,6 +322,7 @@ def specialist_assess(state: ComplianceCheckState) -> Dict[str, Any]:
         "findings": all_findings, "findings_count": len(all_findings),
         "rcm": rcm, "walkthrough": walkthrough, "sampling": sampling,
         "evidence_skipped": state.get("evidence_skipped"),
+        "questionnaire_coverage": _questionnaire_coverage(state),
     }
 
 
@@ -404,6 +408,9 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
         "verification": state.get("verification", {}),
         "policy_alerts": policy_alerts,
         "rcm": state.get("rcm", []),
+        # 问卷覆盖率在 S2/S3 已算好并存入 state；S7 渲染须能读到，否则报告缺该节
+        "questionnaire_coverage": state.get("questionnaire_coverage")
+                                  or _questionnaire_coverage(state),
     }
     if state.get("ic_system_doc"):
         result["ic_system_doc"] = state["ic_system_doc"]
@@ -718,6 +725,47 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "effectiveness_basis": state.get("effectiveness_basis", ""),
         "findings_count": state.get("findings_count", 0),
         "defect_summary": state.get("defect_summary") or {},
+        "questionnaire_coverage": _questionnaire_coverage(state),
+        # 证据清单：供 Critic 校验"缺陷是否挂在真实证据上"
+        "evidence_registry": _evidence_registry(state),
+    }
+
+
+def _evidence_registry(state: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """图运行时的证据清单（与 director.build_evidence_registry 口径一致）。"""
+    try:
+        case = _state_to_case(state)
+    except Exception:
+        case = {}
+    reg = build_evidence_registry(case)
+    # 图内 findings 可能来自 LLM 分析（文档/访谈），补进证据清单
+    for f in state.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        for eid in f.get("evidence_ids") or []:
+            if not any(e.get("evidence_id") == eid for e in reg):
+                reg.append({"evidence_id": eid, "source_type": "分析产出",
+                            "content": str(f.get("description", ""))[:80],
+                            "confirmed": True})
+    return reg
+
+
+def _questionnaire_coverage(state: Dict[str, Any]) -> Dict[str, Any]:
+    """问卷覆盖率披露（与 director.run_specialist_check 口径一致）。
+
+    未识别项必须暴露：静默丢弃会让使用者误以为"填了就等于查了"。
+    """
+    q = state.get("questionnaire") or {}
+    if not isinstance(q, dict):
+        return {"recognized_keys": [], "unrecognized_keys": [],
+                "known_key_count": len(QUESTIONNAIRE_KEYS), "unrecognized_count": 0}
+    recognized = sorted(k for k in q if k in QUESTIONNAIRE_KEYS)
+    unrecognized = sorted(k for k in q if k not in QUESTIONNAIRE_KEYS)
+    return {
+        "recognized_keys": recognized,
+        "unrecognized_keys": unrecognized,
+        "known_key_count": len(QUESTIONNAIRE_KEYS),
+        "unrecognized_count": len(unrecognized),
     }
 
 

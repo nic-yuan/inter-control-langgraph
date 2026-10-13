@@ -16,6 +16,7 @@ from typing import Dict, List, Any, Optional, Tuple
 from openai import OpenAI
 
 from src.utils.logger import get_logger
+from src.knowledge.defect_grading import LOSS_UNQUANTIFIED
 
 logger = get_logger(__name__)
 
@@ -374,16 +375,11 @@ INTERVIEW_ANALYSIS_SYSTEM = """你是一位资深的内控审计专家，正在�
    - description: 缺陷的具体描述（用专业内控语言）
    - coso_element: 对应 COSO 要素
    - signals: 缺陷信号对象，如 {"absence_of_control": true, "is_key_control": true, "management_override": true} 等
-   - loss_estimate: 估计可能损失金额（万元），不确定填 0
+   - loss_estimate: 可能损失金额（万元）。**仅当受访者明确说出金额时才填**，
+     并同时在 basis_hint 中附上原文措辞；原文未提金额则必须填 0，
+     严禁按缺陷类型估测金额（那会形成"先猜金额再按金额定级"的循环论证）。
    - basis_hint: 对应的法规依据提示（如"应用指引第7号""资金活动指引"）
 3. **总体评估**：80 字以内概括访谈反映的控制水平。
-
-关于 loss_estimate 的估计参考：
-- 涉及资金安全、舞弊风险（职责未分离）→ 100-500 万
-- 涉及税务合规（VAT 未注册）→ 200-500 万
-- 涉及知识产权侵权 → 100-300 万
-- 涉及数据安全 → 50-200 万
-- 涉及一般操作缺陷 → 10-50 万
 
 请以 JSON 格式返回（不要带 markdown 代码块标记）：
 {
@@ -470,7 +466,11 @@ def extract_control_evidence(
                 "description": gap["description"],
                 "coso_element": gap.get("coso_element", "控制活动"),
                 "signals": _severity_to_signals(gap.get("severity_hint", "重要")),
-                "loss_estimate": _severity_to_loss(gap.get("severity_hint", "重要")),
+                # 不得由"严重程度提示"反推金额：那会形成循环论证
+                # （先按严重度猜金额 → 再用金额阈值定严重度）。
+                # LLM 未从原文提取到金额时一律视为未量化。
+                "loss_amount": None,
+                "loss_source": LOSS_UNQUANTIFIED,
                 "basis_hint": "",
                 "source": "document",
             })
@@ -488,7 +488,11 @@ def extract_control_evidence(
                 "description": f["description"],
                 "coso_element": f.get("coso_element", "控制活动"),
                 "signals": f.get("signals", {"absence_of_control": True}),
-                "loss_estimate": f.get("loss_estimate", 50),
+                # LLM 输出的金额无法区分"来自访谈原文"还是幻觉，
+                # 故不作为分级依据，仅保留为待核线索供人工复核。
+                "loss_amount": None,
+                "loss_source": LOSS_UNQUANTIFIED,
+                "loss_lead": f.get("loss_estimate"),
                 "basis_hint": f.get("basis_hint", ""),
                 "source": "interview",
             })
@@ -525,5 +529,3 @@ def _severity_to_signals(severity: str) -> Dict[str, bool]:
         return {"absence_of_control": True}
 
 
-def _severity_to_loss(severity: str) -> int:
-    return {"重大": 300, "重要": 100, "一般": 30}.get(severity, 50)

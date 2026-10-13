@@ -218,6 +218,7 @@ def review_item(
     *,
     confirmed_evidence_ids: Optional[Sequence[str]] = None,
     subject_key: str = "defect_id",
+    evidence_check: bool = True,
 ) -> ItemReview:
     """复核单条输出条目（缺陷/发现/结论）。
 
@@ -290,14 +291,17 @@ def review_item(
         evidence_ids = [evidence_ids]
 
     has_evidence = bool(evidence_ids)
-    if confirmed:
-        # 只认已确认的证据
+    if evidence_check:
+        # 只认已确认的证据。注意：confirmed 为空集时也必须校验——
+        # 传空列表表示"明确无已确认证据"，若因此跳过校验就会静默放行无据定性。
         verified = [e for e in evidence_ids if e in confirmed]
         has_evidence = bool(verified)
         if evidence_ids and not verified:
             score -= PENALTY_PER_FAIL
             challenges.append("所列证据编号均未通过确认，不能作为定级依据")
             proposed = proposed or "evidence_insufficient"
+        elif evidence_ids and verified:
+            sources.extend(verified)
 
     if severity in ("重大缺陷", "重大", "CRITICAL", "HIGH") and not has_evidence:
         score -= PENALTY_NO_EVIDENCE
@@ -365,6 +369,20 @@ def review_output(
     """
     tid = task_id or str(payload.get("report_id") or payload.get("task_id") or "TASK")
 
+    # 未显式传入已确认证据时，采用引擎自身采集的证据清单。
+    # 否则 Critic 会把"缺陷挂了证据但调用方没传确认集合"误判为无据定性。
+    evidence_check = True
+    if confirmed_evidence_ids is None:
+        registry_ids = [
+            e.get("evidence_id") for e in (payload.get("evidence_registry") or [])
+            if isinstance(e, dict) and e.get("evidence_id")
+        ]
+        if registry_ids:
+            confirmed_evidence_ids = registry_ids
+        else:
+            # 既未传确认集合、输出也没有证据清单 → 无法核验，须显式标注而非静默放行
+            evidence_check = False
+
     # 1) 复用 W2 红线的硬性判定（不重复实现）
     rl = check_redlines(payload)
     rl_summary = rl.by_redline()
@@ -381,8 +399,13 @@ def review_output(
         subject_key = "defect_id"
 
     reviews = [review_item(it, confirmed_evidence_ids=confirmed_evidence_ids,
-                           subject_key=subject_key)
+                           subject_key=subject_key, evidence_check=evidence_check)
                for it in raw_items if isinstance(it, dict)]
+
+    if not evidence_check:
+        # 无法核验证据时必须留下痕迹，不能让报告看起来"已通过复核"
+        for rv in reviews:
+            rv.challenges.append("输出未提供证据清单，无法核验定级是否具备证据支撑")
 
     # 3) 完整性闸门
     gate = IntegrityGate()
@@ -474,7 +497,10 @@ def _decide(score: float, disputed_count: int, gate: IntegrityGate) -> Tuple[str
 def _collect_concerns(reviews: Sequence[ItemReview], rl_report: Any, gate: IntegrityGate) -> List[str]:
     out: List[str] = []
     for r in reviews:
-        if r.challenged and r.verification_score < 5.0:
+        # 只要有质疑且未被确认，就必须让读者看见原因。
+        # 原实现要求 score<5.0 才输出，导致"有质疑但分数尚可"时诊断信息丢失。
+        if r.challenged and (r.verification_score < 5.0
+                             or r.verification_status != STATUS_CONFIRMED):
             out.append(f"{r.subject}：{'；'.join(r.challenges)}")
     for f in getattr(rl_report, "failed", []) or []:
         out.append(f"[{f.redline}] {f.code}：{f.detail}")

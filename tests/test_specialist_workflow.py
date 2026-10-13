@@ -23,7 +23,9 @@ if _AGENT_ROOT not in sys.path:
     sys.path.insert(0, _AGENT_ROOT)
 
 from src.graph.specialist_workflow import run_specialist_graph, create_specialist_workflow
-from src.knowledge.defect_grading import grade_defect, summarize_defects
+from src.knowledge.defect_grading import (
+    grade_defect, summarize_defects, LOSS_FROM_INPUT, LOSS_UNQUANTIFIED,
+)
 from src.policy_radar import match_policy_alerts
 from src.ic_specialist.director import run_specialist_check
 
@@ -94,26 +96,53 @@ class TestSpecialistWorkflow(unittest.TestCase):
         self.assertEqual(g["ic_built"], "ic_system_doc" in d)
 
     def test_04_defect_grading_thresholds(self):
+        # 金额阈值仅在显式声明来源为"输入证据"时启用
         # 损失 >= 500万 应为重大缺陷
-        d = grade_defect("X", loss_amount=600.0, signals={})
+        d = grade_defect("X", loss_amount=600.0, loss_source=LOSS_FROM_INPUT, signals={})
         self.assertEqual(d["severity"], "重大缺陷")
         # 100-500万 重要
-        d = grade_defect("X", loss_amount=300.0, signals={})
+        d = grade_defect("X", loss_amount=300.0, loss_source=LOSS_FROM_INPUT, signals={})
         self.assertEqual(d["severity"], "重要缺陷")
         # < 100万 一般
-        d = grade_defect("X", loss_amount=50.0, signals={})
+        d = grade_defect("X", loss_amount=50.0, loss_source=LOSS_FROM_INPUT, signals={})
         self.assertEqual(d["severity"], "一般缺陷")
-        # 管理层凌驾 / 重大违规 直接重大
+        # 管理层凌驾 / 重大违规 直接重大（与金额无关）
         d = grade_defect("X", signals={"major_violation": True})
         self.assertEqual(d["severity"], "重大缺陷")
         # 汇总
         defects = [
-            grade_defect("a", loss_amount=600),
-            grade_defect("b", loss_amount=300),
-            grade_defect("c", loss_amount=50),
+            grade_defect("a", loss_amount=600, loss_source=LOSS_FROM_INPUT),
+            grade_defect("b", loss_amount=300, loss_source=LOSS_FROM_INPUT),
+            grade_defect("c", loss_amount=50, loss_source=LOSS_FROM_INPUT),
         ]
         summ = summarize_defects(defects)
         self.assertEqual(summ, {"重大缺陷": 1, "重要缺陷": 1, "一般缺陷": 1})
+
+    def test_04b_no_quantified_loss_must_not_use_thresholds(self):
+        """未提供量化依据时，禁止套用金额阈值定级，且不得产出金额。
+
+        背景：旧实现把规则内置常量当作损失金额，导致报告出现"估计损失约 300 万元"
+        这类无来源数字，且等级由该数字决定 —— 等于凭空定级。
+        """
+        d = grade_defect("X", loss_amount=None, signals={})
+        self.assertEqual(d["severity"], "一般缺陷")
+        self.assertIsNone(d["loss_amount"])
+        self.assertFalse(d["loss_quantified"])
+        self.assertEqual(d["loss_source"], LOSS_UNQUANTIFIED)
+        self.assertIn("未取得量化损失依据", d["reasoning"])
+        self.assertIn("定性", d["severity_basis"])
+        self.assertNotIn("估计损失", d["reasoning"])
+
+        # 即便误传金额，只要未声明来源为输入证据，也不得启用阈值
+        d2 = grade_defect("X", loss_amount=600.0, signals={})
+        self.assertEqual(d2["severity"], "一般缺陷")
+        self.assertIsNone(d2["loss_amount"])
+
+        # 定性信号仍应能定级（与金额无关）
+        d3 = grade_defect("X", signals={"is_key_control": True})
+        self.assertEqual(d3["severity"], "重要缺陷")
+        d4 = grade_defect("X", signals={"management_override": True})
+        self.assertEqual(d4["severity"], "重大缺陷")
 
     def test_05_defect_grading_type(self):
         d = grade_defect("采购与付款同一人", coso_element="控制活动",

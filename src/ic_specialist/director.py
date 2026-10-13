@@ -13,101 +13,184 @@
 from datetime import datetime, timedelta
 from typing import Dict, List, Any
 
-from src.knowledge.defect_grading import grade_defect, summarize_defects
+from src.knowledge.defect_grading import (
+    grade_defect, summarize_defects, LOSS_FROM_INPUT, LOSS_UNQUANTIFIED,
+)
 from src.knowledge import get_industry_layer, get_knowledge_for_business_type
 from src.policy_radar import match_policy_alerts
 
 
 # ----------------------------------------------------------------------------
 # 控制测试规则：将问卷/文档证据翻译为"控制发现"（findings）
-# 每条 finding 携带缺陷分级所需的 signals 与估计损失（万元）
+#
+# 分级口径（2026-10-14 修正）：
+#   规则里写的金额只是「行业参考量级」(loss_hint)，**不参与缺陷分级**。
+#   缺陷等级只有在被检查单位提供了量化依据（case["loss_estimates"]）时才走
+#   金额阈值；否则一律按 signals 定性认定，并显式披露"未取得量化损失依据"。
+#   原因：此前规则常量直接进报告，出现"估计损失约 300 万元"这类无来源数字，
+#        而等级又由该数字决定 —— 等于凭空定级。
 # ----------------------------------------------------------------------------
+
+# 本引擎能够识别的问卷项。用于披露"未识别项"，避免静默丢弃
+QUESTIONNAIRE_KEYS = (
+    "supplier_qualification", "segregation_of_duties", "vat_registration",
+    "refund_second_check", "cross_border_fx_compliance", "platform_sla_monitor",
+    "ip_screening", "data_security_control", "it_access_review",
+    "it_change_approval", "fraud_whistleblower", "management_override_risk",
+)
+
+
+def build_evidence_registry(case: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """本次检查实际采集到的证据清单。
+
+    安全层 Critic 的 `confirmed_evidence_ids` 用于校验"缺陷是否挂在真实证据上"。
+    引擎必须自己交出证据清单，否则 Critic 无从判断，只能一律判无据定性。
+    """
+    registry: List[Dict[str, Any]] = []
+    q = case.get("questionnaire") or {}
+    for k, v in (q.items() if isinstance(q, dict) else []):
+        if k in QUESTIONNAIRE_KEYS:
+            registry.append({
+                "evidence_id": f"Q:{k}",
+                "source_type": "问卷回答",
+                "content": f"{k} = {v}",
+                "confirmed": True,
+            })
+    for name in (case.get("uploaded_files") or []):
+        registry.append({
+            "evidence_id": f"DOC:{name}",
+            "source_type": "上传文档",
+            "content": str(name),
+            "confirmed": True,
+        })
+    for i, r in enumerate(case.get("interview_records") or [], 1):
+        registry.append({
+            "evidence_id": f"INT:{i}",
+            "source_type": "访谈记录",
+            "content": str((r or {}).get("question", ""))[:80],
+            "confirmed": True,
+        })
+    return registry
+
+
+def unrecognized_question_keys(case: Dict[str, Any]) -> List[str]:
+    """返回问卷中本引擎未识别的键（这些回答不会进入任何检查规则）。
+
+    静默丢弃会造成"我明明填了却没出现在报告里"的假安全感，故必须显式披露。
+    """
+    q = case.get("questionnaire") or {}
+    if not isinstance(q, dict):
+        return []
+    return sorted(k for k in q if k not in QUESTIONNAIRE_KEYS)
+
 
 def assess_controls(case: Dict[str, Any]) -> List[Dict[str, Any]]:
     q = case.get("questionnaire", {})
+    loss_estimates = case.get("loss_estimates") or {}
     findings: List[Dict[str, Any]] = []
 
-    def add(area, description, coso_element, signals, loss, basis_hint=None):
+    def add(key, area, description, coso_element, signals, loss_hint=None, basis_hint=None):
+        """loss_hint = 行业参考量级（仅供提示，不参与分级）。"""
+        provided = loss_estimates.get(key)
+        try:
+            provided_val = float(provided) if provided is not None else None
+        except (TypeError, ValueError):
+            provided_val = None
+
+        if provided_val is not None and provided_val > 0:
+            loss_amount, loss_source = provided_val, LOSS_FROM_INPUT
+        else:
+            loss_amount, loss_source = None, LOSS_UNQUANTIFIED
+
         findings.append({
+            "key": key,
             "area": area,
             "description": description,
             "coso_element": coso_element,
             "signals": signals,
-            "loss_estimate": loss,
+            "loss_amount": loss_amount,
+            "loss_source": loss_source,
+            "loss_hint": loss_hint,
             "basis_hint": basis_hint,
+            # 证据链：缺陷必须能追溯到具体的问卷回答，否则构成"无据定性"
+            # （安全层 R1_NO_EVIDENCE 会拦截未挂证据的定级）
+            "evidence_ids": [f"Q:{key}"],
         })
 
     # 供应商准入
     sq = q.get("supplier_qualification", "")
     if any(k in sq for k in ["无", "未", "直接定", "采购经理", "没有"]):
-        add("供应商管理", "供应商准入缺乏独立评审，采购方既当运动员又当裁判员",
+        add("supplier_qualification", "供应商管理", "供应商准入缺乏独立评审，采购方既当运动员又当裁判员",
             "控制环境", {"absence_of_control": True, "is_key_control": True}, 120, "应用指引第7号")
 
     # 职责分离
     sod = q.get("segregation_of_duties", "")
     if sod in ("否", "无", "没有", "未分离"):
-        add("资金管理", "关键不相容职务未分离（采购与付款、收款与记账同一人）",
-            "控制活动", {"absence_of_control": True, "is_key_control": True}, 200, "资金活动指引")
+        add("segregation_of_duties", "资金管理", "关键不相容职务未分离（采购与付款、收款与记账同一人）",
+            "控制活动", {"absence_of_control": True, "is_key_control": True}, 200, "应用指引第6号——资金活动")
 
     # VAT / 税务
     vat = q.get("vat_registration", "")
     if any(k in vat for k in ["未", "无", "没", "没有"]):
-        add("税务合规", "未注册目的国 VAT，跨境销售存在税务合规缺口与补税罚款风险",
+        add("vat_registration", "税务合规", "未注册目的国 VAT，跨境销售存在税务合规缺口与补税罚款风险",
             "控制活动", {"absence_of_control": True, "major_violation": True}, 300, "跨境税务(VAT/关税)")
 
     # 退款二次复核
     rf = q.get("refund_second_check", "")
     if rf in ("否", "无", "没有"):
-        add("销售管理", "退货退款无二次复核，存在资金损失与舞弊风险",
-            "控制活动", {"control_designed_not_run": True}, 80, "应用指引第9号")
+        add("refund_second_check", "销售管理", "退货退款无二次复核，存在资金损失与舞弊风险",
+            "控制活动", {"control_designed_not_run": True}, 80, "应用指引第9号——销售业务")
 
     # 外汇合规
     fx = q.get("cross_border_fx_compliance", "")
     if any(k in fx for k in ["未", "无", "没", "没有"]):
-        add("资金管理", "跨境收款未做外汇合规核对，存在汇率与申报风险",
-            "控制活动", {"absence_of_control": True}, 150, "跨境税务(VAT/关税)")
+        # 定性依据：外汇收支申报为监管强制事项，缺失构成合规处罚风险，故列关键控制
+        add("cross_border_fx_compliance", "资金管理", "跨境收款未做外汇合规核对，存在汇率与申报风险",
+            "控制活动", {"absence_of_control": True, "is_key_control": True}, 150, "跨境税务(VAT/关税)")
 
     # 平台时效 SLA
     sla = q.get("platform_sla_monitor", "")
     if sla in ("否", "无", "没有"):
-        add("平台合规", "未监控平台履约时效 SLA，面临降权/罚款",
+        add("platform_sla_monitor", "平台合规", "未监控平台履约时效 SLA，面临降权/罚款",
             "监控", {"absence_of_control": True}, 60, "平台规则")
 
     # 知识产权筛查
     ip = q.get("ip_screening", "")
     if ip in ("否", "无", "没有"):
-        add("知识产权", "上架前无知识产权筛查，存在侵权下架/资金冻结风险",
-            "控制活动", {"absence_of_control": True, "major_violation": True}, 250, "平台知识产权规则")
+        add("ip_screening", "知识产权", "上架前无知识产权筛查，存在侵权下架/资金冻结风险",
+            "控制活动", {"absence_of_control": True, "major_violation": True}, 250,
+            "应用指引第16号——合同管理 / 平台知识产权规则")
 
     # 数据安全
     ds = q.get("data_security_control", "")
     if ds in ("否", "无", "没有"):
-        add("信息安全", "跨境用户数据无出境合规与权限管控",
-            "信息与沟通", {"absence_of_control": True}, 100, "应用指引第18号")
+        # 定性依据：数据出境与个人信息保护为监管强制事项，缺失构成合规处罚风险，故列关键控制
+        add("data_security_control", "信息安全", "跨境用户数据无出境合规与权限管控",
+            "信息与沟通", {"absence_of_control": True, "is_key_control": True}, 100, "应用指引第18号——信息系统")
 
     # ── ITGC: 访问控制 ──
     it_access = q.get("it_access_review", "")
     if any(k in it_access for k in ["无", "未", "没", "没有", "否"]):
-        add("IT访问控制", "未定期执行用户权限复核(UAR)，离职账号可能未及时禁用，存在未授权访问风险",
-            "控制活动", {"absence_of_control": True, "is_key_control": True}, 150, "应用指引第18号-信息系统")
+        add("it_access_review", "IT访问控制", "未定期执行用户权限复核(UAR)，离职账号可能未及时禁用，存在未授权访问风险",
+            "控制活动", {"absence_of_control": True, "is_key_control": True}, 150, "应用指引第18号——信息系统")
 
     # ── ITGC: 变更管理 ──
     it_change = q.get("it_change_approval", "")
     if any(k in it_change for k in ["无", "未", "没", "没有", "否"]):
-        add("IT变更管理", "系统变更未经独立审批和测试即迁移至生产环境，存在数据损坏和业务中断风险",
-            "控制活动", {"absence_of_control": True, "is_key_control": True}, 200, "应用指引第18号-信息系统")
+        add("it_change_approval", "IT变更管理", "系统变更未经独立审批和测试即迁移至生产环境，存在数据损坏和业务中断风险",
+            "控制活动", {"absence_of_control": True, "is_key_control": True}, 200, "应用指引第18号——信息系统")
 
     # ── 反舞弊: 举报热线 ──
     whistleblower = q.get("fraud_whistleblower", "")
     if any(k in whistleblower for k in ["无", "未", "没", "没有", "否"]):
-        add("反舞弊", "未建立匿名举报热线，舞弊线索无法有效收集，违反《基本规范》第四十一条",
+        add("fraud_whistleblower", "反舞弊", "未建立匿名举报热线，舞弊线索无法有效收集，违反《基本规范》第四十一条",
             "控制环境", {"absence_of_control": True}, 80, "企业内部控制基本规范第41条")
 
     # ── 反舞弊: 管理层凌驾 ──
     override = q.get("management_override_risk", "")
     if any(k in override for k in ["是", "存在", "有", "发生过"]):
-        add("反舞弊", "存在管理层凌驾于内部控制之上的迹象，可能导致财务报告舞弊（SOX 404/PCAOB AS 2201定性触发）",
-            "控制环境", {"management_override": True, "major_violation": True}, 500, "PCAOB AS 2201 / 基本规范第41条")
+        add("management_override_risk", "反舞弊", "存在管理层凌驾于内部控制之上的迹象，可能导致财务报告舞弊（SOX 404/PCAOB AS 2201定性触发）",
+            "控制环境", {"management_override": True, "major_violation": True}, 500, "PCAOB AS 2201 / 企业内部控制基本规范第41条")
 
     return findings
 
@@ -437,11 +520,17 @@ def grade_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             f["description"],
             coso_element=f["coso_element"],
             signals=f["signals"],
-            loss_amount=f["loss_estimate"],
+            loss_amount=f.get("loss_amount"),
+            loss_source=f.get("loss_source") or LOSS_UNQUANTIFIED,
             basis=f["basis_hint"],
         )
         d["area"] = f["area"]
-        d["loss_estimate"] = f["loss_estimate"]
+        d["key"] = f.get("key")
+        d["evidence_ids"] = f.get("evidence_ids") or []
+        # loss_estimate 保留为兼容别名：仅在有量化依据时为数值，否则 None
+        # （旧实现在此处写入规则常量，导致报告出现无来源金额）
+        d["loss_estimate"] = d.get("loss_amount")
+        d["loss_hint"] = f.get("loss_hint")
         defects.append(d)
     # 重大优先排序
     order = {"重大缺陷": 0, "重要缺陷": 1, "一般缺陷": 2}
@@ -803,9 +892,19 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         "markets": case.get("markets", []),
         "business_type": case.get("business_type", ""),
     })
+    unrecognized = unrecognized_question_keys(case)
+    answered = {k for k in (case.get("questionnaire") or {}) if k in QUESTIONNAIRE_KEYS}
     result = {
         "scope": scope,
         "findings_count": len(findings),
+        # 覆盖率披露：本引擎仅识别固定 12 项问卷，其余回答不会进入任何检查规则。
+        # 静默丢弃会造成"填了却没进报告"的假安全感，故显式披露。
+        "questionnaire_coverage": {
+            "recognized_keys": sorted(answered),
+            "unrecognized_keys": unrecognized,
+            "known_key_count": len(QUESTIONNAIRE_KEYS),
+            "unrecognized_count": len(unrecognized),
+        },
         "rcm": rcm,
         "walkthrough": walkthrough,
         "sampling": sampling,
@@ -821,6 +920,7 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         "remediation_measures": measures,
         "verification": verification,
         "policy_alerts": policy_alerts,
+        "evidence_registry": build_evidence_registry(case),
     }
     if not case.get("has_existing_system", True):
         result["ic_system_doc"] = build_ic_system(case)

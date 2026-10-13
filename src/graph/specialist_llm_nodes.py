@@ -44,10 +44,13 @@ def _defects_to_text(defects: List[Dict[str, Any]]) -> str:
         return "（无缺陷）"
     lines = []
     for i, d in enumerate(defects, 1):
+        # 未量化时不得把 None 渲染成 0 —— 0 会被 LLM 读成"已评估为无损失"
+        loss = d.get("loss_amount")
+        loss_text = f"{loss:.0f} 万元" if loss else "未量化（未取得金额依据）"
         lines.append(
             f"{i}. [{d.get('severity', '未分级')}] {d.get('area', '')} — "
             f"{d.get('description', '')} "
-            f"(依据: {d.get('basis', '未提供')}, 损失估计: {d.get('loss_estimate', 0)} 万元)"
+            f"(依据: {d.get('basis', '未提供')}, 损失估计: {loss_text})"
         )
     return "\n".join(lines)
 

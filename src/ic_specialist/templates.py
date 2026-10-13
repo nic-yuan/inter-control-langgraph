@@ -252,22 +252,45 @@ def render_scope_markdown(scope: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _basis_cell(d: Dict[str, Any]) -> str:
+    """依据单元格：命中制度库则带文号与核验标记，未收录则显式标注。
+
+    不得把未收录文件包装成可回溯引用——读者会误以为已核对原文。
+    """
+    ref = d.get("basis_ref") or {}
+    text = (d.get("basis") or ref.get("text") or "").replace("|", "／")
+    if ref.get("verified") and ref.get("doc_id"):
+        doc_no = ref.get("doc_no") or "文号未标注"
+        return f"{text}（{doc_no}）〔制度库原文可核验〕"
+    return f"{text}〔制度库未收录，须核对原文〕"
+
+
 def render_defect_table_markdown(defects: List[Dict[str, Any]]) -> str:
     lines = [
         "# 内部控制缺陷认定表（S4）",
         "",
-        "| 序号 | 缺陷等级 | 缺陷类型 | 所属领域 | COSO 要素 | 缺陷描述 | 依据 | 认定理由 |",
-        "|------|---------|---------|---------|-----------|---------|------|---------|",
+        "| 序号 | 缺陷等级 | 定级口径 | 缺陷类型 | 所属领域 | COSO 要素 | 缺陷描述 | 依据 | 认定理由 |",
+        "|------|---------|---------|---------|---------|-----------|---------|------|---------|",
     ]
     for i, d in enumerate(defects, 1):
         desc = d.get("description", "").replace("|", "／")
         reason = d.get("reasoning", "").replace("|", "／")
+        # 定级口径：定量须披露金额与阈值来源，定性须声明未套用阈值
+        if d.get("loss_quantified"):
+            quant = f"定量（{d.get('loss_amount'):.0f} 万元）"
+        else:
+            quant = "定性（未量化）"
         lines.append(
-            f"| {i} | {d.get('severity','')} | {d.get('defect_type','')} | {d.get('area','')} "
-            f"| {d.get('coso_element','')} | {desc} | {d.get('basis','')} | {reason} |"
+            f"| {i} | {d.get('severity','')} | {quant} | {d.get('defect_type','')} | {d.get('area','')} "
+            f"| {d.get('coso_element','')} | {desc} | {_basis_cell(d)} | {reason} |"
         )
     lines.append("")
     lines.append("> 缺陷分级依据《企业内部控制评价指引》；重大缺陷须及时整改并报告。")
+    lines.append("> 定级口径说明：**定性**表示未取得量化损失依据，等级由风险特征（关键控制／重大违规／"
+                 "管理层凌驾）判定，未套用金额阈值；**定量**表示被检查单位已提供损失金额，"
+                 "按阈值 重大≥500 万元、重要≥100 万元 认定。")
+    lines.append("> 依据标注〔制度库原文可核验〕的，可在制度库检索原文逐字比对；"
+                 "标注〔制度库未收录〕的，引用前须核对原文。")
     return "\n".join(lines)
 
 
@@ -347,21 +370,55 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
     lines += ["## 一、缺陷认定摘要"]
     for d in defects:
         lines.append(f"- 【{d.get('severity','')}｜{d.get('defect_type','')}】{d.get('area','')}：{d.get('description','')}")
+    measures = result.get("remediation_measures", [])
     lines += ["", "## 二、整改建议", ""]
-    for m in result.get("remediation_measures", []):
-        lines.append(f"- {m.get('id','')}（{m.get('severity','')}）：{m.get('measure','')}（责任：{m.get('responsible','')}；时限：{m.get('deadline','')}）")
+    if measures:
+        for m in measures:
+            lines.append(f"- {m.get('id','')}（{m.get('severity','')}）：{m.get('measure','')}（责任：{m.get('responsible','')}；时限：{m.get('deadline','')}）")
+    else:
+        # 从零建制度路径（S8）不生成 S5/S6，此处不得留空标题
+        lines.append("- 本次为「无现成制度 → 从零建立」路径（S8），整改建议将在内控制度发布后另行编制。")
     v = result.get("verification", {})
-    lines += ["", "## 三、整改验证", "", f"- 进度：已闭环 {v.get('closed',0)} / 共 {v.get('total',0)}；结论：{v.get('conclusion','')}", ""]
+    if v.get("total"):
+        verification_line = f"- 进度：已闭环 {v.get('closed',0)} / 共 {v.get('total',0)}；结论：{v.get('conclusion','')}"
+    else:
+        # 无整改事项时不得留下空的"结论："
+        verification_line = "- 本次未生成整改事项（S8 从零建制路径），暂无闭环验证数据。"
+    lines += ["", "## 三、整改验证", "", verification_line, ""]
     alerts = result.get("policy_alerts", [])
     lines += ["## 四、政策雷达主动提示", ""]
     if alerts:
         for a in alerts:
-            lines.append(f"- 【{a.get('severity','')}】{a.get('title','')}：{a.get('action','')}（截止：{a.get('deadline','')}；依据：{a.get('basis','')}）")
+            # 核实状态必须进交付物：未独立核实的条目不得与已核实条目混同呈现
+            flag = "已核实" if a.get("verified") else "未独立核实，须二次确认"
+            lines.append(
+                f"- 【{a.get('severity','')}】{a.get('title','')}：{a.get('action','')}"
+                f"（截止：{a.get('deadline','')}；依据：{a.get('basis','')}；核实状态：{flag}）"
+            )
+        lines.append("")
+        lines.append("> 标注「未独立核实」的条目尚未逐条核对官方原文，正式对外出具前须二次确认；"
+                     "全部条目均以官方最新规则为准，不构成法律或税务意见。")
     else:
         lines.append("- （当前画像暂无匹配政策待办）")
     lines.append("")
     if "ic_system_doc" in result:
         lines += ["## 五、内控制度建设", "", "- 标的公司暂无内控制度，已按业务类型与适用标准生成《内部控制系统制度》（见附件）。", ""]
+
+    # 未识别问卷项必须披露：静默丢弃会让使用者误以为"填了就等于查了"
+    cov = result.get("questionnaire_coverage") or {}
+    unrec = cov.get("unrecognized_keys") or []
+    if unrec:
+        sec = "六" if "ic_system_doc" in result else "五"
+        lines += [
+            f"## {sec}、资料覆盖与未识别项",
+            "",
+            f"- 本引擎检查规则覆盖问卷项 {cov.get('known_key_count', 0)} 类，本次实际命中 {len(cov.get('recognized_keys') or [])} 类。",
+            f"- **以下 {len(unrec)} 项问卷回答未进入任何检查规则**：{'、'.join(unrec)}",
+            "",
+            "> 上述回答既未被认定为控制有效，也未被识别为缺陷，**不代表无风险**。"
+            "如需覆盖，请补充对应检查规则或改由人工专业判断。",
+            "",
+        ]
     lines.append("---")
     lines.append(render_guardrails_block(result))
     return "\n".join(lines)
