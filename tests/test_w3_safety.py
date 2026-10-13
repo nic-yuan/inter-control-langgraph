@@ -311,16 +311,19 @@ class TestLlmIntegration(unittest.TestCase):
         self.assertIn("schema", sig.parameters)
         self.assertIn("on_schema_fail", sig.parameters)
         self.assertIn("sanitize_user", sig.parameters)
-        # 默认值必须保持向后兼容
         self.assertIsNone(sig.parameters["schema"].default)
-        self.assertFalse(sig.parameters["sanitize_user"].default)
+        # W6：门 1 默认强制。安全默认必须是"包裹"，忘记开启不再等于静默 bypass
+        self.assertTrue(sig.parameters["sanitize_user"].default)
+        # W6：门 3 默认强制。未传 schema 时仍套用默认出口契约
+        self.assertIn("apply_gate", sig.parameters)
+        self.assertTrue(sig.parameters["apply_gate"].default)
 
     def test_chat_accepts_sanitize_param(self):
         import inspect
         from src.llm import deepseek_client
         sig = inspect.signature(deepseek_client.chat)
         self.assertIn("sanitize_user", sig.parameters)
-        self.assertFalse(sig.parameters["sanitize_user"].default)
+        self.assertTrue(sig.parameters["sanitize_user"].default)
 
     def test_sanitize_messages_only_touches_user_role(self):
         from src.llm.deepseek_client import _sanitize_messages

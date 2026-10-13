@@ -23,11 +23,27 @@ class TestSchemaCatalog(unittest.TestCase):
             with self.subTest(n):
                 Draft7Validator.check_schema(load_schema(n))
 
+    # 默认出口契约面向"各任务字段不同"的 LLM 输出，只能做越界锁定、
+    # 不能枚举字段，因此允许附加属性。除此之外全部 Schema 必须封死。
+    ALLOW_EXTRA = {"llm_analysis"}
+
     def test_all_schemas_forbid_extra_properties(self):
         """additionalProperties:false 是防 LLM 私自扩字段绕过校验的关键约束。"""
         for n in list_schemas():
+            if n in self.ALLOW_EXTRA:
+                continue
             with self.subTest(n):
                 self.assertIs(load_schema(n).get("additionalProperties"), False)
+
+    def test_default_gate_schema_allows_extra_but_locks_overreach(self):
+        """默认出口契约：允许业务字段，但必须拦住自行定级/无出处金额。"""
+        from src.guardrails.schemas import validate_output
+        ok, _ = validate_output({"findings": [{"area": "a", "severity_hint": "重要"}]},
+                                "llm_analysis")
+        self.assertTrue(ok)
+        bad, _ = validate_output({"findings": [{"area": "a", "severity": "重大缺陷"}]},
+                                 "llm_analysis")
+        self.assertFalse(bad)
 
     def test_expected_schemas_present(self):
         expect = {"common", "source_ref", "insufficient", "refusal", "defect_item",

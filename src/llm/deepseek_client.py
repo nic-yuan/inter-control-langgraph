@@ -67,22 +67,28 @@ def _get_client() -> OpenAI:
     return _client
 
 
+# 未指定严格契约时套用的默认出口契约（ARS 门 3 默认开启）
+DEFAULT_GATE_SCHEMA = "llm_analysis"
+
+
 def chat(
     messages: List[Dict[str, str]],
     *,
     temperature: float = 0.3,
     max_tokens: int = 4096,
     model: str = "",
-    sanitize_user: bool = False,
+    sanitize_user: bool = True,
     sanitize_tag: str = "INPUT",
 ) -> str:
     """通用对话，返回纯文本。
 
     Args:
         sanitize_user: 是否对 role=user 的消息做消毒与结构隔离（ARS 门 1）。
-            默认 False —— 系统自建的提示词是可信的，无需包裹；
-            仅在内容来自外部（上传文件、问卷填写、访谈记录）时应置 True，
-            由 `analyze_documents` / `analyze_interview_records` 等入口显式开启。
+            **默认 True（W6：门 1 默认强制）**。安全默认应当"包裹"，
+            确信内容为引擎自产（非外部输入）时才显式传 False 并注明理由；
+            这样"忘记开启"不会造成静默 bypass。
+            注意：包裹会在超长时按 MAX_BLOCK_CHARS（2 万字）截断，
+            内部超长提示词须显式置 False 以免被截断。
         sanitize_tag: 边界标签名，用于区分多个不可信来源。
     """
     model = model or _default_model()
@@ -139,8 +145,9 @@ def chat_json(
     max_retries: int = 2,
     schema: Optional[str] = None,
     on_schema_fail: str = "raise",
-    sanitize_user: bool = False,
+    sanitize_user: bool = True,
     sanitize_tag: str = "INPUT",
+    apply_gate: bool = True,
 ) -> Dict[str, Any]:
     """对话并要求 JSON 输出。自动追加 JSON 指令，内置重试。
 
@@ -148,15 +155,19 @@ def chat_json(
         schema: 可选。`schemas/` 下的 Schema 名（如 "specialist_report"、
             "risk_assessment"）。传入后出口强制校验：不合规会把**具体错误**
             回灌给模型重试，重试用尽后按 `on_schema_fail` 处理。
-            这是 ARS 门 3（Schema 双重校验）。
+            这是 ARS 门 3（Schema 校验）。
         on_schema_fail:
             - "raise"（默认）：抛出 ValueError，错误串含 Schema 校验明细
             - "annotate"：不抛出，在返回值中附加 `_schema_validation`
               字段（passed=False + errors），由调用方决定是否降级使用
-        sanitize_user: 透传给 `chat()`，见其说明。
+        sanitize_user: 透传给 `chat()`，见其说明（默认 True，门 1 强制）。
+        apply_gate: 未传 `schema` 时是否仍套用**默认出口契约**
+            `schemas/llm_analysis.schema.json`（默认 True，W6）。
+            此前不传 schema 就完全不校验，等于门 3 默认关闭；现在默认锁定
+            三类越界：自行定级、无出处的金额、自行引用制度。
 
     Note:
-        不传 schema 时行为与此前完全一致，无回归风险。
+        传 `schema` 时以该严格契约为准；不传时用默认契约兜底。
     """
     if on_schema_fail not in ("raise", "annotate"):
         raise ValueError(f"on_schema_fail 必须是 raise/annotate，收到 {on_schema_fail!r}")
@@ -185,6 +196,15 @@ def chat_json(
                     last_schema_errors = list(errors or [])
                     raise ValueError(
                         f"输出不符合 Schema『{schema}』："
+                        + "；".join(last_schema_errors[:5])
+                    )
+            elif apply_gate:
+                # 门 3 默认契约：未指定严格契约时仍需锁定越界行为
+                ok, errors = validate_against_schema(data, DEFAULT_GATE_SCHEMA)
+                if not ok:
+                    last_schema_errors = list(errors or [])
+                    raise ValueError(
+                        f"输出不符合默认出口契约『{DEFAULT_GATE_SCHEMA}』："
                         + "；".join(last_schema_errors[:5])
                     )
             return data

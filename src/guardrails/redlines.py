@@ -269,6 +269,29 @@ def check_r2(payload: Dict[str, Any]) -> List[Finding]:
     return out
 
 
+def has_disclosure(payload: Dict[str, Any]) -> bool:
+    """是否披露了不确定性（caveats 或 limitations 任一有实际内容）。
+
+    W6 说明：封印环节填的是 `limitations`（范围限制 + 准确性限制），而红线与
+    Critic 在封印前运行。若只认 `caveats`，任何含"可能/待核实"的报告都会因
+    流程顺序被判失败，与"真的没披露"无法区分。
+
+    注意：**空壳不算披露**。`{"scope_limitations": []}` 这种空字典不能算已披露，
+    否则只要带上字段名就能绕过 R3。
+    """
+
+    def _filled(v: Any) -> bool:
+        if isinstance(v, dict):
+            return any(_filled(x) for x in v.values())
+        if isinstance(v, (list, tuple, set)):
+            return any(_filled(x) for x in v)
+        if isinstance(v, str):
+            return bool(v.strip())
+        return v is not None
+
+    return _filled(payload.get("caveats")) or _filled(payload.get("limitations"))
+
+
 # --------------------------------------------------------------------------
 # R3 禁止把不确定包装为确定
 # --------------------------------------------------------------------------
@@ -277,8 +300,7 @@ def check_r3(payload: Dict[str, Any]) -> List[Finding]:
     out: List[Finding] = []
     text = _collect_text(payload)
     conf = _conf(payload)
-    caveats = payload.get("caveats") or []
-    has_caveat = bool(caveats)
+    has_caveat = has_disclosure(payload)
 
     certain = [m for m in CERTAINTY_MARKERS if m in text]
     uncertain = [m for m in UNCERTAINTY_MARKERS if m in text]

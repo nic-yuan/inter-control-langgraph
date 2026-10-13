@@ -163,9 +163,12 @@ def gate_output(
             blocked.append("SCHEMA")
 
     # --- 门 4：Critic ---
+    # 与门 3 同理：limitations 由封印填充，若在裸 payload 上复核，
+    # 任何未封印输出都会因"缺少局限性说明"被判闸门失败，与真的没披露无法区分。
     critic: Optional[CriticReport] = None
     if pol.run_critic:
-        critic = review_output(payload, confirmed_evidence_ids=confirmed_evidence_ids,
+        critic = review_output(_ensure_minimal_envelope(payload),
+                               confirmed_evidence_ids=confirmed_evidence_ids,
                                items_key=items_key)
         if critic.review_status in ("rejected", "escalate_to_human"):
             blocked.append(f"CRITIC:{critic.review_status}")

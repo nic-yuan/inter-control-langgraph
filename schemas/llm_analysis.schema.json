@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LLM Structured Analysis (ARS 门3 默认契约)",
+  "description": "所有 chat_json 结构化输出的**默认出口契约**（W6）。当调用方未指定严格契约时自动套用，使『门3 Schema 强校验』默认生效而非默认关闭。本契约不约束业务字段的具体形态（各任务字段不同，故 additionalProperties=true），只锁定三类**会让 LLM 越权替代确定性引擎**的越界行为：1) 自行给出最终缺陷等级（定级权属于 defect_grading 引擎，LLM 只能给 severity_hint）；2) 给出金额却无原文出处（凭空金额 → 凭空定级）；3) 自行给出制度引用（引用权属于 resolve_basis，须可回溯制度库原文）。",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "findings": {
+      "$ref": "#/definitions/item_array"
+    },
+    "control_gaps": {
+      "$ref": "#/definitions/item_array"
+    },
+    "control_evidence": {
+      "$ref": "#/definitions/item_array"
+    },
+    "existing_controls": {
+      "$ref": "#/definitions/item_array"
+    },
+    "risk_signals": {
+      "$ref": "#/definitions/item_array"
+    },
+    "interpretations": {
+      "$ref": "#/definitions/item_array"
+    },
+    "outline": {
+      "$ref": "#/definitions/item_array"
+    },
+    "checklist": {
+      "$ref": "#/definitions/item_array"
+    }
+  },
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "severity"
+        ]
+      },
+      {
+        "required": [
+          "defect_level"
+        ]
+      },
+      {
+        "required": [
+          "defect_table"
+        ]
+      }
+    ],
+    "description": "顶层不得出现最终定级字段：定级由确定性引擎产出，LLM 只能给 severity_hint"
+  },
+  "definitions": {
+    "item_array": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/analysis_item"
+      }
+    },
+    "analysis_item": {
+      "type": "object",
+      "additionalProperties": true,
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "severity"
+            ]
+          },
+          {
+            "required": [
+              "defect_level"
+            ]
+          }
+        ]
+      },
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "loss_estimate"
+            ],
+            "properties": {
+              "loss_estimate": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          {
+            "required": [
+              "loss_amount"
+            ],
+            "properties": {
+              "loss_amount": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "basis_hint"
+            ]
+          },
+          {
+            "required": [
+              "quote"
+            ]
+          },
+          {
+            "required": [
+              "source_text"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
