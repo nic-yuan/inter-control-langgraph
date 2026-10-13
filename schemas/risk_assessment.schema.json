@@ -1,0 +1,119 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Control Risk Assessment",
+  "description": "内控风险多维评分。规则内核迁移自版本 C《统一输出标准》3.2（供应商风险评分）：多维加权合成、维度级 data_insufficient 标注、综合分标注完整性。业务参数已整体替换：原维度（履约质量/服务品质/合规性/财务健康/趋势）改为内控域五维（控制设计/执行有效性/合规符合性/监督整改/趋势），权重与阈值集中进 src/metrics/risk_scoring.py 配置，不随业务线漂移。",
+  "type": "object",
+  "required": ["output_type", "schema_version", "generated_at", "status", "entity", "overall_score", "risk_level"],
+  "additionalProperties": false,
+  "properties": {
+    "output_type": {"const": "risk_assessment"},
+    "schema_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"},
+    "status": {"enum": ["ok", "partial", "insufficient", "refused", "error"]},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "confidence_note": {"type": ["string", "null"], "maxLength": 500},
+    "caveats": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 500}},
+    "source_refs": {"type": "array", "maxItems": 50, "items": {"$ref": "source_ref.schema.json"}},
+    "guardrails_statement": {"type": "string", "maxLength": 1000},
+    "requires_human_review": {"type": "boolean"},
+    "human_review_reason": {"type": ["string", "null"], "maxLength": 500},
+
+    "entity": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": ["string", "null"], "maxLength": 64},
+        "name": {"type": "string", "maxLength": 200, "description": "被评估主体（企业/业务域/流程）"},
+        "type": {"type": ["string", "null"], "maxLength": 64},
+        "region": {"type": ["string", "null"], "maxLength": 64},
+        "assessment_period": {"type": ["string", "null"], "maxLength": 64},
+        "period_days": {"type": ["integer", "null"], "minimum": 0, "description": "评估周期天数；不足基准周期时须标注 short_period（EC-13/T-15）"}
+      }
+    },
+
+    "overall_score": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "综合评分 0-100；维度数据不足时可为 null 并由 completeness 说明"
+    },
+    "risk_level": {
+      "enum": ["低风险", "中风险", "高风险", "无法评定"],
+      "description": "无法评定 = 有效维度权重合计不足，禁止用默认值凑出结论（红线 R1）"
+    },
+    "risk_trend": {"enum": ["改善", "平稳", "恶化", "未知", ""]},
+
+    "dimension_scores": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["score", "weight"],
+        "additionalProperties": false,
+        "properties": {
+          "score": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+          "weight": {"type": "number", "minimum": 0, "maximum": 1},
+          "data_sufficient": {"type": "boolean", "description": "false = 该维度数据不足，不得参与加权（EC-13）"},
+          "note": {"type": ["string", "null"], "maxLength": 300}
+        }
+      }
+    },
+
+    "completeness": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "完整性披露：有效权重占比，低于阈值时综合分须标注参考性",
+      "properties": {
+        "effective_weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "total_weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "coverage_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+        "insufficient_dimensions": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 64}},
+        "is_complete": {"type": "boolean"}
+      }
+    },
+
+    "alerts": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["level", "type", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "level": {"enum": ["info", "warning", "critical"]},
+          "type": {
+            "enum": ["trend_decline", "threshold_breach", "data_anomaly", "data_missing", "repeat_finding"],
+            "description": "data_anomaly=疑似异常值已剔除（EC-15）；data_missing=维度数据缺失（EC-13）"
+          },
+          "dimension": {"type": ["string", "null"], "maxLength": 64},
+          "message": {"type": "string", "maxLength": 500}
+        }
+      }
+    },
+
+    "recommendations": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "maxLength": 500}
+    },
+
+    "adjustments_applied": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["name", "factor"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "enum": ["季节性调整", "重大变动期调整", "规模调整", "行业基准调整", "异常值剔除"],
+            "description": "场景化阈值调整（EC-14/EC-16/EC-20/EC-23 内核），须逐条披露，禁止静默应用"
+          },
+          "factor": {"type": "number", "minimum": 0, "maximum": 5},
+          "reason": {"type": ["string", "null"], "maxLength": 300}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,146 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GL Reconciliation Reader Output Schema",
+  "description": "Reader子Agent输出Schema - 严格约束，防止数据溢出和指令注入",
+  "type": "object",
+  "required": ["task_id", "asset_class", "status", "breaks", "summary"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "任务唯一标识"
+    },
+    "asset_class": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "资产类别，如cash、equity、fixed_income"
+    },
+    "recon_date": {
+      "type": "string",
+      "maxLength": 10,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "对账日期 YYYY-MM-DD"
+    },
+    "status": {
+      "enum": ["clean", "breaks_found", "error", "partial"],
+      "description": "对账状态"
+    },
+    "total_gl_balance": {
+      "type": "number",
+      "description": "GL总余额"
+    },
+    "total_sub_balance": {
+      "type": "number",
+      "description": "子账总余额"
+    },
+    "total_variance": {
+      "type": "number",
+      "description": "总差异金额"
+    },
+    "breaks": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["account", "gl_balance", "sub_balance", "variance", "variance_percent"],
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "description": "账户编码或名称"
+          },
+          "gl_balance": {
+            "type": "number",
+            "description": "GL余额"
+          },
+          "sub_balance": {
+            "type": "number",
+            "description": "子账余额"
+          },
+          "variance": {
+            "type": "number",
+            "description": "差异金额"
+          },
+          "variance_percent": {
+            "type": "number",
+            "description": "差异百分比"
+          },
+          "suspected_cause": {
+            "enum": ["temporal_cutoff", "system_drift", "reclass", "timing", "duplicate", "missing", "unknown"],
+            "description": "疑似差异原因分类"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "原因判断置信度"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^[A-Za-z0-9\\s.,:;()_-]*$",
+            "description": "补充说明，严格字符限制防止指令注入"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["total_accounts", "matching_accounts", "break_count"],
+      "additionalProperties": false,
+      "properties": {
+        "total_accounts": {
+          "type": "integer",
+          "description": "总账户数"
+        },
+        "matching_accounts": {
+          "type": "integer",
+          "description": "匹配账户数"
+        },
+        "break_count": {
+          "type": "integer",
+          "description": "差异账户数"
+        },
+        "material_break_count": {
+          "type": "integer",
+          "description": "重大差异数（超过阈值）"
+        },
+        "processing_time_seconds": {
+          "type": "number",
+          "description": "处理耗时"
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["error_type", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "error_type": {
+            "enum": ["file_read_error", "parse_error", "data_validation", "timeout", "unknown"],
+            "description": "错误类型"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^[A-Za-z0-9\\s.,:;()_-]*$",
+            "description": "错误信息"
+          },
+          "affected_account": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        }
+      }
+    }
+  }
+}

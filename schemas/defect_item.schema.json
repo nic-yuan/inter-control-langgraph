@@ -1,0 +1,63 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Internal Control Defect Item",
+  "description": "内控缺陷条目。severity 沿用《企业内部控制评价指引》三级分类（重大/重要/一般）。来源：版本 D《专项检查清单模板》+ 版本 C《统一输出标准》3.5 检查项结构（check_results/violations 内核迁移，业务参数替换为内控制度）。",
+  "type": "object",
+  "required": ["output_type", "schema_version", "generated_at", "status", "defect_id", "title", "severity"],
+  "additionalProperties": false,
+  "properties": {
+    "output_type": {"const": "defect_item"},
+    "schema_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"},
+    "status": {"enum": ["ok", "partial", "insufficient", "refused", "error"]},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "confidence_note": {"type": ["string", "null"], "maxLength": 500},
+    "caveats": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 500}},
+    "source_refs": {"type": "array", "maxItems": 50, "items": {"$ref": "source_ref.schema.json"}},
+    "guardrails_statement": {"type": "string", "maxLength": 1000},
+    "requires_human_review": {"type": "boolean"},
+    "human_review_reason": {"type": ["string", "null"], "maxLength": 500},
+
+    "defect_id": {"type": "string", "maxLength": 32, "pattern": "^[A-Za-z0-9_-]+$"},
+    "title": {"type": "string", "maxLength": 200},
+    "description": {"type": "string", "maxLength": 2000},
+    "severity": {
+      "enum": ["重大缺陷", "重要缺陷", "一般缺陷", "待定"],
+      "description": "待定 = 判定依据不足或处于边界值，须人工复核（版本 D 项目问答 Q2 第3条）"
+    },
+    "severity_reason": {"type": ["string", "null"], "maxLength": 500},
+    "category": {
+      "enum": ["控制环境", "风险评估", "控制活动", "信息与沟通", "内部监督", "未分类"],
+      "description": "COSO 五要素归类"
+    },
+    "business_type": {"type": ["string", "null"], "maxLength": 64},
+    "basis": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"$ref": "source_ref.schema.json"},
+      "description": "定性依据；非官方文件不得出现在此处（由 guardrails 校验）"
+    },
+    "evidence_ids": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "maxLength": 64},
+      "description": "支撑证据编号，缺证据不得定级（红线 R1：禁止编造）"
+    },
+    "financial_impact": {
+      "type": ["number", "null"],
+      "description": "涉及金额/潜在损失，无法计量时填 null，禁止填 0 代替"
+    },
+    "recommendation": {"type": ["string", "null"], "maxLength": 1000},
+    "responsible_role": {"type": ["string", "null"], "maxLength": 64},
+    "rectification_deadline": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "is_repeat": {
+      "type": "boolean",
+      "description": "是否为往期已发现问题的重复/未整改项（边界案例 EC-04/EC-35 内核）"
+    },
+    "duplicate_of": {
+      "type": ["string", "null"],
+      "maxLength": 32,
+      "description": "重复项关联的原始缺陷 id"
+    }
+  }
+}

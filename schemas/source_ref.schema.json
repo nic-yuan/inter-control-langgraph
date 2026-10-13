@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Source Reference (引用可回溯条目)",
+  "description": "制度/证据引用条目。整合原则 P5：一切制度条款引用必须可回溯到 ground-truth 制度库。doc_id 必须是 src/knowledge/regulations 入库的稳定 id；quote 必须是原文片段（可由 search_fulltext 定位）。",
+  "type": "object",
+  "required": ["doc_id", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "doc_id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9_]+$",
+      "description": "制度库稳定 id，如 gzw37 / ck30 / yyzy7；非制度库来源填 external"
+    },
+    "doc_no": {
+      "type": ["string", "null"],
+      "maxLength": 64,
+      "description": "文号，如 国资发监督规〔2019〕101号；无文号时填 null"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "制度或文件标题"
+    },
+    "locator": {
+      "type": ["string", "null"],
+      "maxLength": 120,
+      "description": "原文定位（章节号/条款号/行号），用于回溯核对"
+    },
+    "quote": {
+      "type": ["string", "null"],
+      "maxLength": 500,
+      "description": "原文片段，须与制度库内容逐字一致"
+    },
+    "official": {
+      "type": "boolean",
+      "description": "是否为官方正式文件；false 表示模板/参考件，不得作为引用依据"
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "引用是否已与 ground-truth 原文核对一致"
+    }
+  }
+}

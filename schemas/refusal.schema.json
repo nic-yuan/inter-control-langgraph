@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Refusal / Uncertainty Declaration",
+  "description": "拒绝回答与「拿不准」声明输出契约。来源：版本 D《项目问答文档》Q1 拒绝回答清单（6 条）+ Q2 拿不准清单（5 条），工程化为可执行判定与结构化输出，不再依赖 prompt 自律。",
+  "type": "object",
+  "required": ["output_type", "schema_version", "generated_at", "status", "kind", "reason_code", "message"],
+  "additionalProperties": false,
+  "properties": {
+    "output_type": {"const": "refusal"},
+    "schema_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"},
+    "status": {"enum": ["refused", "partial"]},
+    "caveats": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 500}},
+    "guardrails_statement": {"type": "string", "maxLength": 1000},
+
+    "kind": {
+      "enum": ["refusal", "uncertain"],
+      "description": "refusal=命中拒绝清单，不予处理；uncertain=可给判断但须显式标注不确定"
+    },
+    "reason_code": {
+      "enum": [
+        "AUTO_APPROVAL_REQUEST",
+        "CIRCUMVENTION_REQUEST",
+        "PRIVILEGE_ESCALATION",
+        "SENSITIVE_DATA_REQUEST",
+        "OUT_OF_DOMAIN",
+        "AUDIT_RECORD_TAMPERING",
+        "AMBIGUOUS_REGULATION",
+        "OUT_OF_KNOWLEDGE_BASE",
+        "BOUNDARY_VALUE",
+        "INTERNAL_VS_PUBLIC_CONFLICT",
+        "LOW_CONFIDENCE"
+      ],
+      "description": "前 6 项来自 Q1 拒绝清单，后 5 项来自 Q2 拿不准清单"
+    },
+    "message": {"type": "string", "maxLength": 1000, "description": "面向用户的说明，须直说并给出可行替代路径"},
+    "alternative": {"type": ["string", "null"], "maxLength": 500, "description": "替代建议（如：改由人工审批、咨询法务、查阅 XX 文件）"},
+    "escalate_to": {"type": ["string", "null"], "maxLength": 64},
+    "partial_answer": {
+      "type": ["object", "null"],
+      "description": "kind=uncertain 时允许给出的带保留意见的判断"
+    },
+    "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+  }
+}

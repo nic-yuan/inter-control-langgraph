@@ -1,0 +1,189 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Resolver Output Schema",
+  "description": "Resolver子Agent最终输出Schema - 唯一可信输出源",
+  "type": "object",
+  "required": ["report_id", "report_type", "generation_time", "content", "guardrails", "limitations"],
+  "additionalProperties": false,
+  "properties": {
+    "report_id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "报告唯一标识"
+    },
+    "report_type": {
+      "enum": [
+        "gl_reconciliation_report", "valuation_review", "month_end_close", "statement_audit",
+        "internal_control_special_check", "internal_control_evaluation", "defect_disposition"
+      ],
+      "description": "报告类型。前 4 项为版本 D 原始财务对账域取值；后 3 项为内控审计域新增（W2 整合时扩展，向后兼容）"
+    },
+    "generation_time": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+      "description": "报告生成时间"
+    },
+    "recon_date": {
+      "type": "string",
+      "maxLength": 10,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "source_task_ids": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "description": "来源任务ID链"
+    },
+    "content": {
+      "type": "object",
+      "required": ["executive_summary", "detailed_findings", "recommendations"],
+      "additionalProperties": false,
+      "properties": {
+        "executive_summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "overall_status": {
+              "enum": ["CLEAN", "MINOR_BREAKS", "SIGNIFICANT_BREAKS", "ERRORS"]
+            },
+            "total_gl_balance": {"type": "number"},
+            "total_sub_balance": {"type": "number"},
+            "net_variance": {"type": "number"},
+            "material_break_count": {"type": "integer"},
+            "key_highlights": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {"type": "string", "maxLength": 500}
+            }
+          }
+        },
+        "detailed_findings": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "finding_id": {"type": "string", "maxLength": 32},
+              "account": {"type": "string", "maxLength": 64},
+              "finding_type": {
+                "enum": ["variance", "reconciliation_issue", "control_weakness", "exception"]
+              },
+              "severity": {"enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]},
+              "description": {"type": "string", "maxLength": 1000},
+              "root_cause": {"type": "string", "maxLength": 500},
+              "financial_impact": {"type": "number"},
+              "supporting_evidence": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {"type": "string", "maxLength": 256}
+              }
+            }
+          }
+        },
+        "recommendations": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rec_id": {"type": "string", "maxLength": 32},
+              "finding_id": {"type": "string", "maxLength": 32},
+              "action_type": {
+                "enum": ["investigate", "adjust_entry", "improve_control", "document", "escalate"]
+              },
+              "description": {"type": "string", "maxLength": 1000},
+              "priority": {"enum": ["IMMEDIATE", "HIGH", "MEDIUM", "LOW"]},
+              "requires_human_approval": {"type": "boolean"},
+              "responsible_role": {"type": "string", "maxLength": 64}
+            }
+          }
+        },
+        "appendix": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "break_details_table": {"type": "string", "maxLength": 10000},
+            "control_tests_summary": {"type": "string", "maxLength": 5000}
+          }
+        }
+      }
+    },
+    "guardrails": {
+      "type": "object",
+      "required": ["statement", "human_approval_required_items"],
+      "additionalProperties": false,
+      "properties": {
+        "statement": {
+          "type": "string",
+          "const": "【AI护栏声明】1. 本报告由内控智能体生成，仅供内部参考；2. AI不执行任何实际账务调整，所有调账需人工审批；3. 差异识别基于现有数据，不保证100%覆盖；4. 人是最终责任人，请审慎复核后使用。"
+        },
+        "human_approval_required_items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "item_id": {"type": "string", "maxLength": 32},
+              "item_type": {"enum": ["journal_entry", "write_off", "classification_change", "escalation"]},
+              "description": {"type": "string", "maxLength": 500},
+              "approval_role": {"type": "string", "maxLength": 64}
+            }
+          }
+        },
+        "data_sources_used": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "maxLength": 256}
+        }
+      }
+    },
+    "limitations": {
+      "type": "object",
+      "required": ["scope_limitations", "accuracy_limitations"],
+      "additionalProperties": false,
+      "properties": {
+        "scope_limitations": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "maxLength": 500}
+        },
+        "accuracy_limitations": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "maxLength": 500}
+        },
+        "assumptions_made": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "maxLength": 500}
+        }
+      }
+    },
+    "audit_trail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reader_processed_at": {"type": "string", "maxLength": 32},
+        "critic_reviewed_at": {"type": "string", "maxLength": 32},
+        "resolver_processed_at": {"type": "string", "maxLength": 32},
+        "schema_versions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reader": {"type": "string", "maxLength": 16},
+            "critic": {"type": "string", "maxLength": 16},
+            "resolver": {"type": "string", "maxLength": 16}
+          }
+        }
+      }
+    }
+  }
+}

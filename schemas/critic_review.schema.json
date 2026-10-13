@@ -1,0 +1,165 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Critic Review Output Schema",
+  "description": "Critic子Agent复核输出Schema - 独立复核结果，含ARS反谄媚机制",
+  "type": "object",
+  "required": ["task_id", "review_status", "overall_score", "break_reviews", "review_summary"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "任务唯一标识"
+    },
+    "reviewer_id": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "复核员标识"
+    },
+    "review_timestamp": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+      "description": "复核时间 ISO8601"
+    },
+    "review_status": {
+      "enum": ["approved", "rejected", "needs_revision", "escalate_to_human"],
+      "description": "复核结论"
+    },
+    "overall_score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "description": "整体评分 0-10，<4分不允许通过"
+    },
+    "ars_devil_advocate_active": {
+      "type": "boolean",
+      "description": "ARS魔鬼代言人角色是否激活"
+    },
+    "integrity_gate_checks": {
+      "type": "object",
+      "description": "ARS完整性闸门检查（P0预留接口）",
+      "additionalProperties": false,
+      "properties": {
+        "mode1_program_gaps": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]},
+        "mode2_citation_hallucination": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]},
+        "mode3_finding_hallucination": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]},
+        "mode4_surface_check": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]},
+        "mode5_gap_as_innovation": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]},
+        "mode6_fictional_procedure": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]},
+        "mode7_perspective_lock": {"enum": ["PASS", "FAIL", "NOT_CHECKED"]}
+      }
+    },
+    "break_reviews": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["account", "verification_status", "verification_score"],
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "original_variance": {
+            "type": "number",
+            "description": "Reader识别的差异"
+          },
+          "verified_variance": {
+            "type": ["number", "null"],
+            "description": "Critic重新核对后的差异，null表示无法验证"
+          },
+          "verification_status": {
+            "enum": ["confirmed", "disputed", "partially_confirmed", "cannot_verify"],
+            "description": "验证状态"
+          },
+          "verification_score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "单项验证评分，<4分标记为有问题"
+          },
+          "original_cause": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "challenged_cause": {
+            "type": "boolean",
+            "description": "是否对Reader的原因分类提出质疑"
+          },
+          "critic_proposed_cause": {
+            "type": "string",
+            "maxLength": 32,
+            "enum": ["temporal_cutoff", "system_drift", "reclass", "timing", "duplicate", "missing", "unknown", "reader_error"]
+          },
+          "devil_advocate_challenge": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^[A-Za-z0-9\\s.,:;()_-]*$",
+            "description": "魔鬼代言人质疑意见"
+          },
+          "evidence_sources": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "Critic重新核对时使用的可信数据源"
+          }
+        }
+      }
+    },
+    "review_summary": {
+      "type": "object",
+      "required": ["total_reviewed", "confirmed_count", "disputed_count"],
+      "additionalProperties": false,
+      "properties": {
+        "total_reviewed": {
+          "type": "integer"
+        },
+        "confirmed_count": {
+          "type": "integer"
+        },
+        "disputed_count": {
+          "type": "integer"
+        },
+        "partially_confirmed_count": {
+          "type": "integer"
+        },
+        "cannot_verify_count": {
+          "type": "integer"
+        },
+        "major_concerns": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "recommended_actions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "requires_human_review": {
+      "type": "boolean",
+      "description": "是否需要人工介入"
+    },
+    "human_review_reason": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "需要人工介入的原因"
+    }
+  }
+}
