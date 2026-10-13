@@ -9,7 +9,11 @@
 内部控制评价制度及注册会计师审计结论为准。
 """
 
+import re
 from typing import Dict, Any, Optional
+
+# 应用指引编号识别（兼容"第 8 号"与"第8号"两种写法）
+_YYZY_RE = re.compile(r"应用指引第\s*(\d+)\s*号")
 
 # 重大缺陷定量参考阈值（万元），企业可在制度中自定
 MAJOR_LOSS_THRESHOLD = 500.0
@@ -62,10 +66,18 @@ def resolve_basis(basis_text: str, description: str = "") -> Dict[str, Any]:
         text = basis_for(description)
 
     doc_id = None
-    for key in sorted(BASIS_DOC_MAP, key=len, reverse=True):
-        if key in text:
-            doc_id = BASIS_DOC_MAP[key]
-            break
+    # W5：应用指引第N号 → yyzyN。用编号直接映射而不是逐条列举，
+    # 这样新增插件只要写"应用指引第N号"就能自动解析到制度库原文。
+    m = _YYZY_RE.search(text)
+    if m:
+        candidate = f"yyzy{int(m.group(1))}"
+        if candidate in _load_regulation_meta():
+            doc_id = candidate
+    if not doc_id:
+        for key in sorted(BASIS_DOC_MAP, key=len, reverse=True):
+            if key in text:
+                doc_id = BASIS_DOC_MAP[key]
+                break
 
     if not doc_id:
         # 兜底：用依据文本去制度库做标题检索

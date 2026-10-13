@@ -26,7 +26,10 @@ from src.ic_specialist.director import build_scope
 class TestW1RegulationIndex(unittest.TestCase):
     def test_all_docs_indexed(self):
         items = R.list_regulations()
-        self.assertEqual(len(items), 19, "19 份制度文件应全部入库")
+        # W1 入库 19 份；W5 补入全套 18 项应用指引（第7号沿用原有副本）
+        self.assertGreaterEqual(len(items), 36, "制度文件应全部入库")
+        for did in ("gzw37", "jbgs", "pjzy", "sjzy", "yyzy7", "ck30", "sat25"):
+            self.assertIsNotNone(R.get_regulation(did), f"{did} 未入库")
 
     def test_key_docs_have_doc_no(self):
         """关键正式法规必须带文号，否则无法作为引用依据。"""

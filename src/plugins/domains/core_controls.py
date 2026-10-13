@@ -120,7 +120,10 @@ PLUGIN = Plugin(
             description="跨境收款未做外汇合规核对，存在汇率与申报风险",
             signals={"absence_of_control": True, "is_key_control": True},
             trigger=("未", "无", "没", "没有"),
-            loss_hint=150, basis_hint="跨境税务(VAT/关税)",
+            # 原依据写作"跨境税务(VAT/关税)"，但本项讲的是外汇收付而非税负，
+            # 引用错口径会让"已核验"打折。改引资金活动指引（内控依据），
+            # 涉及外汇申报的法律要求仍应在报告中标注需专业确认。
+            loss_hint=150, basis_hint="应用指引第6号——资金活动",
             remediation=_P_FX, frequency="每笔交易", responsible="财务部",
             standard_ref="应用指引第6号——资金活动",
         ),

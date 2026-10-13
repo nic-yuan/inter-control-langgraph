@@ -32,6 +32,24 @@ FILE_TO_ID = {
     "企业内部控制评价指引.md": "pjzy",
     "企业内部控制审计指引.md": "sjzy",
     "企业内部控制应用指引第7号-采购业务.md": "yyzy7",
+    # W5：全套 18 项应用指引官方原文（财政部会计司 PDF 抽取，仅格式转换未改写字句）
+    "应用指引第1号-组织架构.md": "yyzy1",
+    "应用指引第2号-发展战略.md": "yyzy2",
+    "应用指引第3号-人力资源.md": "yyzy3",
+    "应用指引第4号-社会责任.md": "yyzy4",
+    "应用指引第5号-企业文化.md": "yyzy5",
+    "应用指引第6号-资金活动.md": "yyzy6",
+    "应用指引第8号-资产管理.md": "yyzy8",
+    "应用指引第9号-销售业务.md": "yyzy9",
+    "应用指引第10号-研究与开发.md": "yyzy10",
+    "应用指引第11号-工程项目.md": "yyzy11",
+    "应用指引第12号-担保业务.md": "yyzy12",
+    "应用指引第13号-业务外包.md": "yyzy13",
+    "应用指引第14号-财务报告.md": "yyzy14",
+    "应用指引第15号-全面预算.md": "yyzy15",
+    "应用指引第16号-合同管理.md": "yyzy16",
+    "应用指引第17号-内部信息传递.md": "yyzy17",
+    "应用指引第18号-信息系统.md": "yyzy18",
     "内控规范体系问题解释第1号.md": "jd1",
     "内控规范体系问题解释第2号.md": "jd2",
     "COSO内部控制框架.md": "coso_ic",
@@ -55,6 +73,23 @@ DOC_TAGS = {
     "pjzy": ["财政部", "上市公司", "内控评价", "缺陷认定"],
     "sjzy": ["财政部", "上市公司", "内控审计", "注册会计师"],
     "yyzy7": ["财政部", "应用指引", "采购业务"],
+    "yyzy1": ["财政部", "应用指引", "组织架构", "治理结构", "三重一大"],
+    "yyzy2": ["财政部", "应用指引", "发展战略"],
+    "yyzy3": ["财政部", "应用指引", "人力资源", "薪酬", "轮岗"],
+    "yyzy4": ["财政部", "应用指引", "社会责任", "安全生产", "环境保护"],
+    "yyzy5": ["财政部", "应用指引", "企业文化", "诚信", "道德"],
+    "yyzy6": ["财政部", "应用指引", "资金活动", "筹资", "投资", "营运资金"],
+    "yyzy8": ["财政部", "应用指引", "资产管理", "存货", "固定资产", "无形资产"],
+    "yyzy9": ["财政部", "应用指引", "销售业务", "收款", "客户信用"],
+    "yyzy10": ["财政部", "应用指引", "研究与开发", "研发费用"],
+    "yyzy11": ["财政部", "应用指引", "工程项目", "招标", "概预算"],
+    "yyzy12": ["财政部", "应用指引", "担保业务", "或有负债"],
+    "yyzy13": ["财政部", "应用指引", "业务外包", "承包方"],
+    "yyzy14": ["财政部", "应用指引", "财务报告", "会计政策", "合并报表"],
+    "yyzy15": ["财政部", "应用指引", "全面预算", "预算执行"],
+    "yyzy16": ["财政部", "应用指引", "合同管理", "合同评审", "印章"],
+    "yyzy17": ["财政部", "应用指引", "内部信息传递", "内部报告"],
+    "yyzy18": ["财政部", "应用指引", "信息系统", "ITGC", "信息安全"],
     "jd1": ["财政部", "问题解释", "内控规范体系"],
     "jd2": ["财政部", "问题解释", "内控规范体系"],
     "coso_ic": ["COSO", "国际框架", "内控框架"],
@@ -73,13 +108,21 @@ OFFICIAL_DOCS = {k for k in DOC_TAGS if not k.startswith("tpl_") and k not in
 
 _META_KEYS = {
     "来源": "source",
+    "参考来源": "source",
+    "原文来源": "source",
+    "发布机构": "publisher",
     "文号": "doc_no",
     "发布时间": "publish_date",
     "发布日期": "publish_date",
     "实施日期": "effective_date",
+    "生效日期": "effective_date",
     "适用范围": "scope",
     "法律效力": "legal_effect",
 }
+# 元数据也可能写在 markdown 表格里（如"| **发布机构** | xxx |"）
+_TABLE_META_RE = re.compile(
+    r"^\s*\|\s*\**\s*(" + "|".join(sorted(_META_KEYS, key=len, reverse=True))
+    + r")\**\s*\|\s*(.+?)\s*\|\s*$")
 
 # 文号兜底识别：部分文件把文号写在"来源"行里（如"国资发监督规〔2019〕101号，国务院国资委官网"）
 _DOC_NO_PATTERNS = [
@@ -89,7 +132,9 @@ _DOC_NO_PATTERNS = [
     re.compile(r"(国家税务总局公告\d{4}年第\d+号)"),
 ]
 _HEADING_RE = re.compile(r"^(#{1,4})\s+(.+)$")
-_META_RE = re.compile(r"^\s*>\s*\**\s*(来源|文号|发布时间|发布日期|实施日期|适用范围|法律效力)\**\s*[：:]\**\s*(.+?)\**\s*$")
+_META_RE = re.compile(
+    r"^\s*>\s*\**\s*(" + "|".join(sorted(_META_KEYS, key=len, reverse=True))
+    + r")\**\s*[：:]\**\s*(.+?)\**\s*$")
 
 
 def _parse_file(path: str) -> Dict[str, Any]:
@@ -105,6 +150,13 @@ def _parse_file(path: str) -> Dict[str, Any]:
         m = _META_RE.match(line)
         if m:
             meta[_META_KEYS[m.group(1)]] = m.group(2).strip()
+            continue
+        m = _TABLE_META_RE.match(line)
+        if m:
+            key = _META_KEYS[m.group(1)]
+            # 发布机构只在没有"来源"时兜底，避免覆盖更权威的来源标注
+            if key != "publisher" or not meta.get("source"):
+                meta[key if key != "publisher" else "source"] = m.group(2).strip()
             continue
         h = _HEADING_RE.match(line)
         if h:
@@ -163,7 +215,8 @@ def _build_index() -> List[Dict[str, Any]]:
                 "category": category,
                 "path": os.path.relpath(path, DOCS_DIR).replace("\\", "/"),
                 "doc_no": parsed["meta"].get("doc_no", ""),
-                "source": parsed["meta"].get("source", ""),
+                "source": parsed["meta"].get("source", "")
+                or parsed["meta"].get("publisher", ""),
                 "publish_date": parsed["meta"].get("publish_date", ""),
                 "effective_date": parsed["meta"].get("effective_date", ""),
                 "scope": parsed["meta"].get("scope", ""),
@@ -286,6 +339,25 @@ def regulations_for_profile(company: str = "", business_type: str = "",
         ids += ["ck30", "pjzy", "sjzy"]
     if any(k in text for k in ("采购", "供应商")):
         ids.append("yyzy7")
+    # W5：按业务域关键词追加对应应用指引（检查哪些域就推哪些依据）
+    for kws, did in (
+        (("组织架构", "三重一大", "治理", "集体决策"), "yyzy1"),
+        (("人力", "薪酬", "轮岗", "离职", "绩效"), "yyzy3"),
+        (("资金", "付款", "收款", "筹资", "投资"), "yyzy6"),
+        (("存货", "固定资产", "资产", "盘点", "仓储"), "yyzy8"),
+        (("销售", "客户", "信用", "退款"), "yyzy9"),
+        (("研发", "技术", "专利"), "yyzy10"),
+        (("工程", "基建", "招标", "施工"), "yyzy11"),
+        (("担保", "或有负债", "反担保"), "yyzy12"),
+        (("外包", "承包方", "劳务"), "yyzy13"),
+        (("财务报告", "会计政策", "合并报表", "对账", "结账"), "yyzy14"),
+        (("预算",), "yyzy15"),
+        (("合同", "印章", "履约"), "yyzy16"),
+        (("内部报告", "信息传递", "上报"), "yyzy17"),
+        (("信息系统", "IT", "权限", "变更管理", "数据"), "yyzy18"),
+    ):
+        if any(k in text for k in kws):
+            ids.append(did)
     if not ids:
         ids = ["jbgs", "pjzy"]
     # 去重保序

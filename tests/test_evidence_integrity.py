@@ -211,8 +211,12 @@ class TestBasisTraceability(unittest.TestCase):
             self.assertTrue(r["doc_no"], f"{text} 缺文号")
 
     def test_unregistered_basis_not_faked(self):
-        """制度库未收录的文件（如应用指引第6/9/18号）不得伪造 doc_id。"""
-        for text in ["应用指引第6号——资金活动", "跨境税务(VAT/关税)", "平台规则"]:
+        """制度库未收录的文件（境外税法、平台规则等）不得伪造 doc_id。
+
+        注：W5 已把 18 项应用指引全部入库，因此"应用指引第N号"不再属于未收录，
+        测试对象改为确实无可核实原文的类别。
+        """
+        for text in ["跨境税务(VAT/关税)", "平台规则", "某个根本不存在的法规"]:
             r = resolve_basis(text)
             self.assertIsNone(r["doc_id"], f"{text} 不应映射到制度库")
             self.assertFalse(r["verified"])
