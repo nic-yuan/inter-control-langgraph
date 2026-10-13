@@ -229,7 +229,8 @@ def check_r2(payload: Dict[str, Any]) -> List[Finding]:
         return out
 
     def _ceiling_violation(reason: str, code: str) -> None:
-        if conf >= LOW_INFO_CONFIDENCE_CEILING:
+        # 严格大于：0.8 本身是允许的上限值，与 contracts 的 min(confidence, 0.8) 保持一致
+        if conf > LOW_INFO_CONFIDENCE_CEILING:
             out.append(Finding(R2, "FAIL", code,
                                f"{reason}，但 confidence={conf} 已越过 {LOW_INFO_CONFIDENCE_CEILING} 上限"))
 
@@ -250,8 +251,11 @@ def check_r2(payload: Dict[str, Any]) -> List[Finding]:
     if isinstance(ratio, (int, float)) and ratio < MIN_COVERAGE_RATIO:
         _ceiling_violation(f"数据覆盖率 {ratio:.2f} < {MIN_COVERAGE_RATIO}", "R2_LOW_COVERAGE_CONFIDENCE")
 
-    if payload.get("risk_level") == "无法评定" or payload.get("overall_score") is None:
-        _ceiling_violation("综合评分无法评定", "R2_UNSCORED_CONFIDENCE")
+    # 仅在输出本身含评分字段时判定；报告类输出无此字段，不得误报
+    if payload.get("risk_level") == "无法评定":
+        _ceiling_violation("风险等级为无法评定", "R2_UNSCORED_CONFIDENCE")
+    if "overall_score" in payload and payload.get("overall_score") is None:
+        _ceiling_violation("综合评分为空", "R2_UNSCORED_CONFIDENCE")
 
     # 有缺陷缺证据时，整体置信度同样受限
     for i, d in enumerate(payload.get("defects") or []):

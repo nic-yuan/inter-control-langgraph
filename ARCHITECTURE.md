@@ -65,6 +65,27 @@ specialist_scope (S0 立项+S1 了解)
 | `src/persistence/` | SQLite 本地存储 / Supabase 可选后端 |
 | `src/exporters/` | Markdown 聚合导出、Word 导出 |
 | `src/parser/doc_parser.py` | 上传文件解析（pdf/docx/xlsx） |
+| `src/knowledge/regulations/` | **W1**：19 份制度库（结构化索引 + 文号兜底 + 全文定位 + 企业画像匹配），引用回溯的 ground-truth |
+| `schemas/` | **W2**：12 份 draft-07 输出契约，全部 `additionalProperties:false` |
+| `src/guardrails/` | **W2**：护栏规则集——`schemas`（加载/校验）、`redlines`（三条红线）、`contracts`（insufficient/partial 契约）、`refusal`（拒绝/拿不准清单）、`policy`（统一入口 `screen()`） |
+| `src/metrics/` | **W2**：纯计算量化公式——`risk_scoring`（健全度分）、`disposition`（定级与处置）、`risk_index`（风险综合指数） |
+
+### 5.1 护栏层与量化层要点（W2）
+
+**三条红线由 prompt 自律改为代码判定**（`src/guardrails/redlines.py`）：
+
+| 红线 | 判据 |
+|---|---|
+| R1 禁止编造 | 引用须命中制度库；引文须在原文逐字找到；非官方文件不得作定性依据；定级须有证据；金额不得填 0 代替 null |
+| R2 禁止低信息高置信 | insufficient/partial、证据缺失、覆盖率不足时，置信度上限 0.8（0.8 本身放行，判定用严格大于） |
+| R3 禁止包装不确定 | 待定/低置信与确定性措辞互斥；不确定表述必须进 `caveats`；待定必须标记人工复核 |
+
+**方向约定（勿搞反）**：`metrics.risk_scoring.assess()` 输出**健全度分**（0-100，高=内控好）；
+`metrics.risk_index.compose()` 输出**风险指数**（0-100，高=风险大）。两者方向相反。
+
+**护栏声明锁定**：`resolver_output.schema.json` 的 `guardrails.statement` 为 `enum` 白名单，
+LLM 不得改写或弱化；内控域取值须与 `src/guardrails/policy.py::GUARDRAILS_STATEMENT` 逐字一致
+（由 `test_w2_schemas.py` 断言防漂移）。
 
 ## 6. 产出物
 
@@ -77,8 +98,24 @@ S6 整改验证、S7 报告 + 管理层回复 + 整改跟踪台账、S8 制度�
 - `DEFECT_SPECIFIC_REMEDIATION` 按完整缺陷字符串精确匹配，脆弱
 - 行业路由"先匹配先赢"，优先级不可外部配置
 - `src/workflow/approval.py`（三级审批）仍未接入图
-- ARS 安全层（输入沙箱 / Schema 校验 / Critic 复核 / 护栏声明）尚未接入，计划于 W3
+- ARS 安全层（输入沙箱 / Critic 复核）尚未接入，计划于 W3；Schema 校验与护栏声明已在 W2 就绪
+- 护栏层目前是"出口校验"：调用方需主动调用 `guardrails.screen()` 才会生效，
+  尚未强制挂在 `deepseek_client.chat_json()` 出口（W3 处理）
+- `refusal.py` 的关键词匹配存在误拒绝风险，当前策略是"漏拒绝优于误拒绝"，
+  仅匹配明确行为意图，不做模糊语义判断
 
-## 8. 运行与验收
+## 8. 质量护栏与基线
+
+- 确定性语料：`tests/corpus/deterministic.jsonl`（45 条，进 CI），由
+  `tests/test_w2_corpus.py` 参数化驱动，执行器为 `tests/corpus/runner.py`
+- 语义语料：`tests/corpus/semantic.jsonl`（12 条，需 LLM/人工评判，**不进 CI 门槛**）
+- 迁移说明与来源标注：见 `tests/corpus/README.md`
+- 基线落档与 W3 退化对比：
+  ```bash
+  python tests/eval/baseline.py save    # 落档
+  python tests/eval/baseline.py diff    # 对比（有差异时退出码 1）
+  ```
+
+## 9. 运行与验收
 
 见 `RUN.md`（运行）与 `ACCEPTANCE.md`（95 分验收标准）。
