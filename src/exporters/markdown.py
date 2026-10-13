@@ -30,7 +30,9 @@ def export_to_markdown(data: Dict[str, Any]) -> str:
     interview_records = data.get('interview_records', [])
     document_summaries = data.get('document_summaries', [])
     risk_details = data.get('risk_details', [])
-    rectification_measures = data.get('rectification_measures', [])
+    # W0-R4 修复：v2 主链路用 remediation_measures，旧字段 rectification_measures
+    # 仅作兼容读取，避免导出时整改措施恒为 0 项。
+    rectification_measures = data.get('remediation_measures') or data.get('rectification_measures') or []
 
     md = f"""# {business_mode} {business_type} 内部控制合规检查报告
 

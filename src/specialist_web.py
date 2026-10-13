@@ -269,6 +269,75 @@ def api_check():
     return jsonify({"summary": summary, "docs": docs, "case_id": case_id})
 
 
+# ---------------------------------------------------------------------------
+# HITL 人工确认（W0-R2）：三处决策点（S2/S3 控制发现、S4 缺陷分级、S5 整改方案）
+# ---------------------------------------------------------------------------
+
+def _hitl_unavailable():
+    return jsonify({"error": "HITL 编排不可用（缺少 langgraph 或检查点依赖）。"}), 503
+
+
+@app.route("/api/check/hitl", methods=["POST"])
+def api_check_hitl_start():
+    """启动一次带人工确认的检查，推进到第一个决策点后返回。"""
+    try:
+        from src.graph.specialist_workflow import start_specialist_run
+    except Exception as e:
+        app.logger.warning("HITL 模块不可用: %s", e)
+        return _hitl_unavailable()
+
+    form = request.form if request.form else request.get_json(force=True, silent=True) or {}
+    case = _build_case(form, {}, [])
+    use_llm = str(form.get("use_llm", "")).lower() in ("1", "true", "yes", "on")
+    try:
+        run = start_specialist_run(case, use_llm=use_llm)
+    except Exception as e:
+        app.logger.exception("HITL 启动失败")
+        return jsonify({"error": f"启动失败：{e}"}), 500
+    return jsonify(run)
+
+
+@app.route("/api/check/hitl/resume", methods=["POST"])
+def api_check_hitl_resume():
+    """注入人工决策并继续推进。body: {thread_id, decision}"""
+    try:
+        from src.graph.specialist_workflow import resume_specialist_run
+    except Exception as e:
+        app.logger.warning("HITL 模块不可用: %s", e)
+        return _hitl_unavailable()
+
+    data = request.get_json(force=True, silent=True) or {}
+    thread_id = data.get("thread_id")
+    if not thread_id:
+        return jsonify({"error": "缺少 thread_id"}), 400
+    try:
+        run = resume_specialist_run(thread_id, decision=data.get("decision", "approved"))
+    except KeyError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        app.logger.exception("HITL 恢复失败")
+        return jsonify({"error": f"恢复失败：{e}"}), 500
+
+    if run["status"] == "completed" and _GRAPH_AVAILABLE:
+        try:
+            _store.save_case({"company": (run["result"]["summary"] or {}).get("company"),
+                              "thread_id": thread_id, "mode": "hitl"},
+                             run["result"], run["result"]["docs"])
+        except Exception as e:  # pragma: no cover
+            app.logger.warning("HITL 结果持久化失败: %s", e)
+    return jsonify(run)
+
+
+@app.route("/api/check/hitl/pending", methods=["GET"])
+def api_check_hitl_pending():
+    """列出待人工确认的运行（重启工作台后可继续，不丢失中断现场）。"""
+    try:
+        from src.graph.specialist_workflow import list_pending_runs
+    except Exception:
+        return jsonify({"pending": []})
+    return jsonify({"pending": list_pending_runs()})
+
+
 @app.route("/api/interview/outline", methods=["POST"])
 def api_interview_outline():
     if not _ensure_llm_web():
@@ -735,7 +804,20 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <textarea id="interviewText" rows="4" placeholder="问：公司是否有书面的内控政策？&#10;答：没有，都是口头约定。&#10;&#10;问：采购下单前有独立审批吗？&#10;答：采购经理自己决定，没有第二人审核。"></textarea>
     </div>
 
+    <label style="display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px">
+      <input type="checkbox" id="hitlToggle" style="width:auto"> 启用人工确认（S2/S3 控制发现 · S4 缺陷分级 · S5 整改方案）
+    </label>
     <button onclick="runCheck()" style="font-size:14px;padding:10px">开始专项检查</button>
+
+    <div id="hitlPanel" style="display:none;margin-top:10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:8px;padding:10px">
+      <div style="font-size:12px;font-weight:600;color:#92400e">⚠️ 待人工确认</div>
+      <div id="hitlContent" style="font-size:11px;margin-top:6px;max-height:260px;overflow:auto"></div>
+      <textarea id="hitlComment" rows="2" placeholder="修改意见（可留空；填写后将作为决策一并提交）" style="margin-top:6px"></textarea>
+      <div style="margin-top:6px;display:flex;gap:6px">
+        <button onclick="confirmHitl()" style="font-size:12px;padding:6px 10px">确认并继续</button>
+        <button class="secondary" onclick="abandonHitl()" style="font-size:12px;padding:6px 10px">放弃本次</button>
+      </div>
+    </div>
   </div>
 
   <!-- ====== 中栏：进度 ====== -->
@@ -840,10 +922,9 @@ async function generateOutline(){
   finally{btn.disabled=false;btn.textContent="生成访谈提纲"}
 }
 
-async function runCheck(){
-  let doc=document.getElementById("doc");
-  doc.textContent="检查中…";document.getElementById("llmStatus").innerHTML='<span class="loading"></span> LLM 分析中…';
-
+// ---- HITL 人工确认流程（W0-R2）----
+let _hitlThread=null;
+function buildFormData(){
   let fd=new FormData();
   fd.set("company",document.getElementById("company").value);
   fd.set("business_type",document.getElementById("business_type").value);
@@ -866,6 +947,75 @@ async function runCheck(){
    "prior_ic_report","audit_reports","board_minutes","prior_defect_log"]
    .forEach(n=>{let e=document.querySelector(`textarea[name=input_${n}]`);if(e)fd.set(`input_${n}`,e.value)});
   _uploadedFiles.forEach(f=>fd.append("files",f));
+  return fd;
+}
+
+function _renderHitl(interrupts){
+  let box=document.getElementById("hitlPanel"),c=document.getElementById("hitlContent");
+  box.style.display="block";
+  c.innerHTML=(interrupts||[]).map(it=>{
+    let p=it&&it.value!==undefined?it.value:it;
+    let d=p&&p.decision_point?p.decision_point:"决策点";
+    let note=p&&p.note?`<div style="color:#92400e;margin-top:4px">${p.note}</div>`:"";
+    let body="";
+    if(p&&p.findings)body=`<pre style="white-space:pre-wrap">${JSON.stringify(p.findings,null,1)}</pre>`;
+    if(p&&p.defect_table)body=`<pre style="white-space:pre-wrap">${JSON.stringify(p.defect_table,null,1)}</pre>`;
+    return `<div style="margin-bottom:10px"><b>${d}</b>${note}${body}</div>`;
+  }).join("")||"（无内容）";
+}
+
+async function runCheckHitl(){
+  _hitlThread=null;
+  let fd=buildFormData();
+  document.getElementById("doc").textContent="检查中（人工确认模式）…";
+  try{
+    let r=await fetch("/api/check/hitl",{method:"POST",body:fd});
+    let j=await r.json();
+    if(j.error){document.getElementById("doc").textContent=j.error;return}
+    if(j.status==="completed"){_finishHitl(j);return}
+    _hitlThread=j.thread_id;_renderHitl(j.interrupts);
+  }catch(e){document.getElementById("doc").textContent="启动失败: "+e}
+}
+
+async function confirmHitl(){
+  if(!_hitlThread)return;
+  let comment=document.getElementById("hitlComment").value.trim();
+  let decision=comment?{action:"approved",comment:comment}:{action:"approved"};
+  document.getElementById("doc").textContent="提交决策，继续推进…";
+  try{
+    let r=await fetch("/api/check/hitl/resume",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({thread_id:_hitlThread,decision:decision})});
+    let j=await r.json();
+    if(j.error){document.getElementById("doc").textContent=j.error;return}
+    if(j.status==="completed"){_finishHitl(j);return}
+    _renderHitl(j.interrupts);document.getElementById("hitlComment").value="";
+  }catch(e){document.getElementById("doc").textContent="恢复失败: "+e}
+}
+
+function abandonHitl(){
+  _hitlThread=null;
+  document.getElementById("hitlPanel").style.display="none";
+  document.getElementById("doc").textContent="已放弃本次人工确认流程。";
+}
+
+function _finishHitl(j){
+  document.getElementById("hitlPanel").style.display="none";
+  window._docs=j.result.docs;
+  let s=j.result.summary;
+  document.getElementById("summary").style.display="block";
+  document.getElementById("summary").innerHTML=
+    `发现 ${s.findings} 项 ｜ 重大 ${s.major} ｜ 重要 ${s.important} ｜ 一般 ${s.general} ｜ 结论：${s.effectiveness||"-"}`;
+  renderTabs();showDoc("report");
+  document.getElementById("exportBar").style.display="flex";
+}
+
+async function runCheck(){
+  let hitlOn=document.getElementById("hitlToggle")&&document.getElementById("hitlToggle").checked;
+  if(hitlOn){return runCheckHitl()}
+
+  let doc=document.getElementById("doc");
+  doc.textContent="检查中…";document.getElementById("llmStatus").innerHTML='<span class="loading"></span> LLM 分析中…';
+  let fd=buildFormData();
 
   try{
     let r=await fetch("/api/check",{method:"POST",body:fd});

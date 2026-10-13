@@ -30,3 +30,7 @@ staging/
 reference_thesis/
 data/evidence/
 .venv/
+
+# HITL 运行时产物（W0-R2）
+data/hitl_checkpoints.sqlite
+data/hitl_runs.json

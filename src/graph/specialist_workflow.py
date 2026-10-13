@@ -26,6 +26,8 @@ HITL：在 S2/S3 控制发现确认、S4 缺陷分级确认、S5 整改方案确
       通过 create_specialist_workflow(hitl=True) 启用（自动配置 MemorySaver 检查点）。
 """
 
+import json
+import os
 import uuid
 from typing import Optional, Dict, Any, List
 
@@ -36,6 +38,13 @@ try:
     from langgraph.checkpoint.memory import MemorySaver
 except Exception:  # pragma: no cover - 依赖缺失时降级
     MemorySaver = None
+
+# ── HITL 持久化检查点（W0-R2 修复）──────────────────────────────────
+# 原先 HITL 只用 MemorySaver：中断现场驻留内存，进程重启即丢失，多实例无法共享，
+# 三处人工确认在产品端实际不可达。改为 SQLite 持久化，并附带"运行元数据"用于恢复。
+_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data")
+CHECKPOINT_DB = os.environ.get("HITL_CHECKPOINT_DB", os.path.join(_DATA_DIR, "hitl_checkpoints.sqlite"))
+RUN_META_FILE = os.environ.get("HITL_RUN_META", os.path.join(_DATA_DIR, "hitl_runs.json"))
 
 from src.state import ComplianceCheckState
 from src.ic_specialist.director import (
@@ -122,10 +131,11 @@ def _state_to_case(state: ComplianceCheckState) -> Dict[str, Any]:
     }
 
 
-def _case_to_state(case: Dict[str, Any], hitl: bool) -> Dict[str, Any]:
+def _case_to_state(case: Dict[str, Any], hitl: bool, use_llm: bool = False) -> Dict[str, Any]:
     return {
         "business_type": case.get("business_type", "通用"),
         "company": case.get("company", "标的公司"),
+        "use_llm": use_llm,
         "has_existing_system": case.get("has_existing_system", True),
         "questionnaire": case.get("questionnaire", {}),
         "platforms": case.get("platforms", []),
@@ -172,6 +182,26 @@ def _ensure_llm():
     return _LLM_AVAILABLE
 
 
+def _llm_gate(state: ComplianceCheckState) -> bool:
+    """LLM 总闸：只有 use_llm=True 且 LLM 模块可用时才放行。
+
+    背景（W0-R1 修复）：此前证据链三节点（文件分析/访谈分析/证据合并）只判断
+    "LLM 模块是否可导入"，不看 use_llm 开关。导致 use_llm=False 的确定性模式下，
+    只要上传了材料仍会调用 LLM 并把结果并入 S2/S3 findings，破坏"确定性可复现"
+    这一验收硬门槛。现统一由本函数把关。
+    """
+    if not state.get("use_llm", False):
+        return False
+    return bool(_ensure_llm())
+
+
+def _skip_reason(state: ComplianceCheckState) -> str:
+    """返回跳过 LLM 的原因（供日志与 evidence_skipped 记录）。"""
+    if not state.get("use_llm", False):
+        return "use_llm=False（确定性模式，全链路不调用 LLM）"
+    return "LLM 模块不可用（缺少依赖或 API key）"
+
+
 def _get_llm_process_interview():
     """懒加载访谈处理模块。"""
     try:
@@ -199,9 +229,12 @@ def specialist_file_analysis(state: ComplianceCheckState) -> Dict[str, Any]:
         logger.info("无上传文件，跳过文档分析")
         return {"doc_analysis": None}
 
-    if not _ensure_llm():
-        logger.warning("LLM 模块不可用，跳过文档分析")
-        return {"doc_analysis": None}
+    if not _llm_gate(state):
+        reason = _skip_reason(state)
+        skipped = list(state.get("evidence_skipped") or [])
+        skipped.append(f"上传文件 {len(uploaded)} 个未做 LLM 文档分析：{reason}")
+        logger.warning("跳过文档分析：%s", reason)
+        return {"doc_analysis": None, "evidence_skipped": skipped}
 
     logger.info("开始 LLM 文档分析：%d 个文件", len(uploaded))
     result = _ad(uploaded)  # _ad = analyze_documents
@@ -214,6 +247,13 @@ def specialist_interview_analysis(state: ComplianceCheckState) -> Dict[str, Any]
     if not interview_records:
         logger.info("无访谈记录，跳过访谈分析")
         return {"interview_analysis": None}
+
+    if not _llm_gate(state):
+        reason = _skip_reason(state)
+        skipped = list(state.get("evidence_skipped") or [])
+        skipped.append(f"访谈记录 {len(interview_records)} 条未做 LLM 分析：{reason}")
+        logger.warning("跳过访谈分析：%s", reason)
+        return {"interview_analysis": None, "evidence_skipped": skipped}
 
     pi = _get_llm_process_interview()
     if pi is None:
@@ -234,7 +274,7 @@ def specialist_assess(state: ComplianceCheckState) -> Dict[str, Any]:
 
     # 2. LLM 证据：文档分析 + 访谈分析 → findings
     llm_findings: List[Dict[str, Any]] = []
-    if _ensure_llm():
+    if _llm_gate(state):
         evidence = _ece(  # _ece = extract_control_evidence
             doc_analysis=state.get("doc_analysis"),
             interview_analysis=state.get("interview_analysis"),
@@ -246,6 +286,10 @@ def specialist_assess(state: ComplianceCheckState) -> Dict[str, Any]:
         state["llm_evidence"] = evidence
     else:
         state["llm_evidence"] = None
+        if state.get("uploaded_files") or state.get("uploaded_interviews"):
+            skipped_notes = list(state.get("evidence_skipped") or [])
+            skipped_notes.append(f"LLM 控制证据提取未执行：{_skip_reason(state)}")
+            state["evidence_skipped"] = skipped_notes
 
     # 3. 合并去重（确定性 + LLM）
     all_findings = list(det_findings)
@@ -271,7 +315,11 @@ def specialist_assess(state: ComplianceCheckState) -> Dict[str, Any]:
     walkthrough = build_walkthrough(all_findings, case)
     sampling = build_sampling(all_findings, case)
     logger.info("S3 工作底稿构建完成：RCM %d 行 / 穿行 %d 项 / 抽样 %d 项", len(rcm), len(walkthrough), len(sampling))
-    return {"findings": all_findings, "findings_count": len(all_findings), "rcm": rcm, "walkthrough": walkthrough, "sampling": sampling}
+    return {
+        "findings": all_findings, "findings_count": len(all_findings),
+        "rcm": rcm, "walkthrough": walkthrough, "sampling": sampling,
+        "evidence_skipped": state.get("evidence_skipped"),
+    }
 
 
 def specialist_grade(state: ComplianceCheckState) -> Dict[str, Any]:
@@ -385,11 +433,154 @@ def _route_after_grade(state: ComplianceCheckState) -> str:
 # 图构建
 # ----------------------------------------------------------------------------
 
+def create_checkpointer() -> Any:
+    """创建 HITL 检查点：优先 SQLite（可跨进程/跨重启恢复），不可用时回退内存。"""
+    try:
+        import sqlite3
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        os.makedirs(os.path.dirname(CHECKPOINT_DB), exist_ok=True)
+        # 注意：SqliteSaver.from_conn_string(...) 返回的是上下文管理器，不能直接交给
+        # compile()；这里显式持有连接，保证整个进程生命周期内 checkpointer 可用。
+        conn = sqlite3.connect(CHECKPOINT_DB, check_same_thread=False)
+        return SqliteSaver(conn)
+    except Exception as e:  # pragma: no cover - 依赖缺失时降级
+        logger.warning("SQLite 检查点不可用（%s），回退 MemorySaver：中断现场将在进程重启后丢失。", e)
+        if MemorySaver is None:
+            raise RuntimeError("启用 HITL 需要 langgraph-checkpoint（SqliteSaver 或 MemorySaver）。")
+        return MemorySaver()
+
+
+# ----------------------------------------------------------------------------
+# HITL 运行元数据（用于跨进程恢复：记住该 thread 的初始 case 与 use_llm 开关）
+# ----------------------------------------------------------------------------
+
+def _now_iso() -> str:
+    from datetime import datetime
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _load_run_meta() -> Dict[str, Any]:
+    try:
+        with open(RUN_META_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_run_meta(meta: Dict[str, Any]) -> None:
+    try:
+        os.makedirs(os.path.dirname(RUN_META_FILE), exist_ok=True)
+        with open(RUN_META_FILE, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+    except Exception as e:  # pragma: no cover
+        logger.warning("运行元数据写入失败：%s", e)
+
+
+def _collect_interrupts(snap: Any) -> List[Dict[str, Any]]:
+    """从状态快照中收集 interrupt 载荷（兼容不同 langgraph 版本的字段位置）。"""
+    payloads: List[Dict[str, Any]] = []
+    for task in getattr(snap, "tasks", None) or []:
+        for it in getattr(task, "interrupts", None) or []:
+            payloads.append(getattr(it, "value", it))
+    if not payloads:
+        for it in getattr(snap, "interrupts", None) or []:
+            payloads.append(getattr(it, "value", it))
+    return payloads
+
+
+def start_specialist_run(case: Dict[str, Any], use_llm: bool = False,
+                         thread_id: Optional[str] = None) -> Dict[str, Any]:
+    """启动一次带人工确认的专项检查，推进到第一个中断点后返回。
+
+    Returns:
+        {
+          "thread_id": str,            # 恢复用句柄
+          "status": "interrupted" | "completed",
+          "interrupts": [载荷...],      # 待人工确认的内容
+          "result": {...} | None        # completed 时为 _assemble 产出
+        }
+    """
+    thread_id = thread_id or f"sp-{uuid.uuid4().hex[:8]}"
+    wf = create_specialist_workflow(hitl=True, use_llm=use_llm)
+    config = {"configurable": {"thread_id": thread_id}}
+    initial = _case_to_state(case, hitl=True, use_llm=use_llm)
+
+    meta = _load_run_meta()
+    meta[thread_id] = {"case": case, "use_llm": use_llm,
+                       "company": case.get("company", ""), "created_at": _now_iso(),
+                       "status": "running"}
+    _save_run_meta(meta)
+
+    for _ in wf.stream(initial, config):
+        pass
+
+    snap = wf.get_state(config)
+    if not snap.next:
+        meta = _load_run_meta()
+        if thread_id in meta:
+            meta[thread_id]["status"] = "completed"
+            _save_run_meta(meta)
+        return {"thread_id": thread_id, "status": "completed", "interrupts": [],
+                "result": _assemble(dict(snap.values))}
+    meta = _load_run_meta()
+    if thread_id in meta:
+        meta[thread_id]["status"] = "interrupted"
+        _save_run_meta(meta)
+    return {"thread_id": thread_id, "status": "interrupted",
+            "interrupts": _collect_interrupts(snap), "result": None}
+
+
+def resume_specialist_run(thread_id: str, decision: Any = "approved") -> Dict[str, Any]:
+    """对中断的运行注入人工决策并继续推进到下一个中断点或结束。
+
+    Args:
+        thread_id: start_specialist_run 返回的句柄
+        decision: 人工决策（"approved" / 修改后的 findings / 备注等）
+    """
+    from langgraph.types import Command
+
+    meta = _load_run_meta()
+    if thread_id not in meta:
+        raise KeyError(f"未找到 thread_id={thread_id} 的运行元数据，无法恢复（检查点库：{CHECKPOINT_DB}）")
+    use_llm = bool(meta[thread_id].get("use_llm", False))
+
+    wf = create_specialist_workflow(hitl=True, use_llm=use_llm)
+    config = {"configurable": {"thread_id": thread_id}}
+
+    for _ in wf.stream(Command(resume=decision), config):
+        pass
+
+    snap = wf.get_state(config)
+    if not snap.next:
+        meta = _load_run_meta()
+        if thread_id in meta:
+            meta[thread_id]["status"] = "completed"
+            _save_run_meta(meta)
+        return {"thread_id": thread_id, "status": "completed", "interrupts": [],
+                "result": _assemble(dict(snap.values))}
+    meta = _load_run_meta()
+    if thread_id in meta:
+        meta[thread_id]["status"] = "interrupted"
+        _save_run_meta(meta)
+    return {"thread_id": thread_id, "status": "interrupted",
+            "interrupts": _collect_interrupts(snap), "result": None}
+
+
+def list_pending_runs() -> List[Dict[str, Any]]:
+    """列出所有处于"待人工确认"状态的运行（供工作台展示待办）。"""
+    meta = _load_run_meta()
+    return [
+        {"thread_id": tid, "company": v.get("company", ""),
+         "created_at": v.get("created_at"), "use_llm": v.get("use_llm", False)}
+        for tid, v in meta.items() if v.get("status") == "interrupted"
+    ]
+
+
 def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any:
     """构建专项检查 StateGraph。
 
     Args:
-        hitl: 是否启用 HITL 人工确认（需 MemorySaver 支持）
+        hitl: 是否启用 HITL 人工确认（使用持久化检查点）
         use_llm: 是否启用 LLM 增强节点（白话解读/建议增强/报告润色）
     """
     wf = StateGraph(ComplianceCheckState)
@@ -458,9 +649,7 @@ def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any
         wf.add_edge("specialist_report", END)
 
     if hitl:
-        if MemorySaver is None:
-            raise RuntimeError("启用 HITL 需要 langgraph-checkpoint（MemorySaver），请先安装。")
-        return wf.compile(checkpointer=MemorySaver())
+        return wf.compile(checkpointer=create_checkpointer())
     return wf.compile()
 
 
@@ -496,6 +685,8 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
 
     summary = {
         "company": (state.get("scope") or {}).get("company"),
+        "use_llm": bool(state.get("use_llm", False)),
+        "evidence_skipped": state.get("evidence_skipped") or [],
         "findings": state.get("findings_count", 0),
         "major": (state.get("defect_summary") or {}).get("重大缺陷", 0),
         "important": (state.get("defect_summary") or {}).get("重要缺陷", 0),
@@ -520,7 +711,7 @@ def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,
     Returns:
         {"summary": {...}, "docs": {...}}
     """
-    initial = _case_to_state(case, hitl)
+    initial = _case_to_state(case, hitl, use_llm=use_llm)
     wf = create_specialist_workflow(hitl=hitl, use_llm=use_llm)
 
     if not hitl:

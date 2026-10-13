@@ -767,7 +767,9 @@ def _as_of(case: Dict[str, Any]) -> datetime:
             return datetime.strptime(s, "%Y-%m-%d")
         except Exception:
             pass
-    return datetime(2026, 7, 13)
+    # W0-R5 修复：原先兜底写死 datetime(2026, 7, 13)，随时间推移会让所有报告
+    # 落在错误的检查时点上。改为取当前日期。
+    return datetime.now()
 
 
 # ----------------------------------------------------------------------------

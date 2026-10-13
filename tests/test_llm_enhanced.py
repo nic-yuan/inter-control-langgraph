@@ -15,6 +15,12 @@ _agent_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _agent_root not in sys.path:
     sys.path.insert(0, _agent_root)
 
+# W0 补充：本套件需要真实 LLM API key，属"手动画像验证"，不进 CI 门槛。
+# 未配置 key 时整体跳过，避免无 API key 环境出现伪失败。
+_HAS_LLM_KEY = bool(os.environ.get("MEOO_PROJECT_API_KEY") or os.environ.get("DEEPSEEK_API_KEY"))
+if not _HAS_LLM_KEY:
+    raise unittest.SkipTest("未配置 MEOO_PROJECT_API_KEY / DEEPSEEK_API_KEY，跳过 LLM 端到端套件")
+
 _TEST_DATA = os.path.join(os.path.dirname(__file__), "test_data")
 
 

@@ -158,6 +158,8 @@ class ComplianceCheckState(TypedDict):
     applicable_standards: Optional[List[str]]
     scope_areas: Optional[List[str]]
     hitl: bool
+    use_llm: bool                            # LLM 总开关：False = 全链路零 LLM 调用（确定性可复现）
+    evidence_skipped: Optional[List[str]]    # 证据链跳过记录（说明哪些材料未做 LLM 分析、为什么）
     scope: Optional[Dict[str, Any]]          # S0/S1 立项与范围
     findings: List[Dict[str, Any]]           # S2/S3 控制发现（证据→发现）
     findings_count: int

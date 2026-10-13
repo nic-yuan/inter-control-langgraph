@@ -28,6 +28,7 @@ from src.knowledge import (
     get_crossborder_system_intro,
 )
 from src.utils.logger import get_logger
+from datetime import datetime
 
 logger = get_logger(__name__)
 
@@ -452,6 +453,8 @@ def llm_followup_node(state: ComplianceCheckState) -> Dict[str, Any]:
     materials = state.get("input_materials", {})
     effectiveness_rating = state.get("effectiveness_rating", "")
     rcm = state.get("rcm", [])
+    # W0-R5 修复：报告时点动态取运行当天（原 prompt 写死"当前为2026年7月"）
+    as_of_display = (state.get("as_of") or datetime.now().strftime("%Y-%m-%d"))
 
     system_prompt = _build_followup_system_prompt(business_type, materials)
 
@@ -516,7 +519,7 @@ def llm_followup_node(state: ComplianceCheckState) -> Dict[str, Any]:
 3. 结构完整：执行摘要 + 检查概况 + 缺陷清单 + 整改建议 + 结论与后续
 4. 语言专业但易懂，避免口语化
 5. 不要编造报告编号、报告日期、编制人等元数据——这些由系统自动填充
-6. 报告日期使用检查时点（当前为2026年7月），不要使用其他日期
+6. 报告日期使用检查时点（当前为{as_of_display}），不要使用其他日期
 7. 不要编造检查方法、抽样数量等未提供的数据——如需提及，标注"详见工作底稿"
 
 请直接输出 Markdown 格式的完整报告。"""

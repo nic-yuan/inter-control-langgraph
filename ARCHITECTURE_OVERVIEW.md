@@ -1,5 +1,10 @@
 # 电商集团内部控制合规检查Agent系统 - 架构概述
 
+> ⚠️ **本文档已过时（2026-10-13 标注）**：以下描述的是 **v1.0 多 Agent 链路**
+> （`src/agents/`、`src/graph/workflow.py`、Streamlit），该链路已归档至
+> `archives/legacy-multiagent/`，不再维护、勿作依据。
+> **现行架构请看 [`ARCHITECTURE.md`](ARCHITECTURE.md)（v2 专项检查链路）。**
+
 ## 一、系统整体架构
 
 ### 1.1 技术栈
