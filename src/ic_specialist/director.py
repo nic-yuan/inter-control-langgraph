@@ -326,6 +326,9 @@ def build_scope(case: Dict[str, Any]) -> Dict[str, Any]:
                        ["赴美上市", "在美上市", "SEC", "纳斯达克", "纽交所", "NYSE", "NASDAQ", "ADR", "SOX"])
     is_cn_listed = any(kw in (company + business_type) for kw in
                        ["A股", "上市", "沪深", "科创板", "创业板", "北交所"]) and not is_us_listed
+    # W1 新增：中央企业/国有企业适用性检测 → 国资委内控与监管制度
+    is_soe = any(kw in (company + business_type) for kw in
+                 ["央企", "中央企业", "国资委", "国企", "国有", "国有资产"])
 
     standards = case.get("applicable_standards") or [
         "COSO 内部控制框架（2013）",
@@ -341,6 +344,13 @@ def build_scope(case: Dict[str, Any]) -> Dict[str, Any]:
     if is_cn_listed:
         standards += [
             "企业内部控制审计指引（2010）— 上市公司内控审计",
+            "财会〔2023〕30号 — 强化上市公司及拟上市企业内部控制建设、推进内控评价和审计",
+        ]
+    if is_soe:
+        standards += [
+            "国资委令第37号 — 中央企业违规经营投资责任追究实施办法（试行）",
+            "国资发监督规〔2019〕101号 — 加强中央企业内部控制体系建设与监督工作的实施意见",
+            "国资发监督规〔2020〕60号 — 深化中央企业内部审计监督工作的实施意见",
         ]
 
     scope_areas = case.get("scope_areas")
@@ -406,6 +416,7 @@ def build_scope(case: Dict[str, Any]) -> Dict[str, Any]:
         "industry": industry_name or case.get("industry", "通用"),
         "is_us_listed": is_us_listed,
         "is_cn_listed": is_cn_listed,
+        "is_soe": is_soe,  # 中央企业/国有企业（W1 新增）
         "applicable_standards": standards,
         "scope_areas": scope_areas,
         "check_objective": "对标的公司内部控制设计与运行有效性进行专项检查，识别缺陷并给出整改与验证方案。",

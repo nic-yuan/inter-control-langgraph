@@ -48,6 +48,15 @@ from .base import (
     get_defect_grading_knowledge,
     get_risk_clauses_for_business_type,
     get_regulations_for_business_type,
+    # W1 合并：制度库（19 份）及其简报
+    CN_SOE_REGULATIONS,
+    CN_LISTED_REGULATIONS,
+    CN_BASE_REGULATIONS,
+    list_regulations,
+    get_regulation,
+    search_regulations,
+    search_regulations_fulltext,
+    regulations_for_profile,
 )
 from .crossborder import (
     is_crossborder,
@@ -98,6 +107,15 @@ __all__ = [
     'get_defect_grading_knowledge',
     'get_risk_clauses_for_business_type',
     'get_regulations_for_business_type',
+    # 制度库（W1 合并）
+    'CN_SOE_REGULATIONS',
+    'CN_LISTED_REGULATIONS',
+    'CN_BASE_REGULATIONS',
+    'list_regulations',
+    'get_regulation',
+    'search_regulations',
+    'search_regulations_fulltext',
+    'regulations_for_profile',
     # 行业层
     'is_crossborder',
     'get_crossborder_system_intro',

@@ -24,6 +24,7 @@ from src.knowledge import (
     get_coso_checklist_guide,
     get_risk_clauses_for_business_type,
     get_regulations_for_business_type,
+    regulations_for_profile,   # W1：合并后的制度库画像匹配
     is_crossborder,
     get_crossborder_system_intro,
 )
@@ -160,11 +161,35 @@ RISK_SYSTEM_PROMPT = """你是一位专业的内部控制风险评估专家（CP
 }}"""
 
 
-def _build_risk_system_prompt(business_type: str, materials: Dict[str, str] = None) -> str:
+def _regulation_context(business_type: str, company: str = "", industry: str = "") -> str:
+    """行业法规 + 按画像匹配的适用制度（W1：合并后的 19 份制度库）。
+
+    只列"标题 + 文号"，不灌全文——引用条文时必须回到原文核验（整合原则 P5）。
+    """
+    base = get_regulations_for_business_type(business_type)
+    if not company:
+        return base
+    try:
+        prof = regulations_for_profile(company=company, business_type=business_type,
+                                       industry=industry)
+    except Exception:
+        return base
+    if not prof:
+        return base
+    lines = "\n".join(
+        f"- {p['title']}（{p['doc_no'] or '文号未标注'}）"
+        f"{'' if p['official'] else '  ⚠️非官方文件，不得作为引用依据'}"
+        for p in prof
+    )
+    return (base + "\n\n【适用制度（按企业画像匹配 · 引用前须核对原文）】\n" + lines)
+
+
+def _build_risk_system_prompt(business_type: str, materials: Dict[str, str] = None,
+                              company: str = "") -> str:
     risk_guide = get_risk_assessment_guide()
     coso_knowledge = get_knowledge_for_business_type(business_type)
     risk_clauses = get_risk_clauses_for_business_type(business_type)
-    regulations = get_regulations_for_business_type(business_type)
+    regulations = _regulation_context(business_type, company)
 
     if is_crossborder(business_type):
         persona = get_crossborder_system_intro(business_type)
@@ -248,9 +273,10 @@ def llm_risk_node(state: ComplianceCheckState) -> Dict[str, Any]:
         return {"llm_risk_assessment": None}
 
     business_type = state.get("business_type", "通用")
+    company = state.get("company", (state.get("scope") or {}).get("company", ""))
     defects_text = _defects_to_text(defect_table)
     materials = state.get("input_materials", {})
-    system_prompt = _build_risk_system_prompt(business_type, materials)
+    system_prompt = _build_risk_system_prompt(business_type, materials, company)
 
     logger.info("LLM 风险评估：启动双 LLM 并行（保守 + 务实），缺陷数 %d", len(defect_table))
 
@@ -319,11 +345,11 @@ RECTIFICATION_SYSTEM_PROMPT = """你是一位专业的内部控制整改规划�
 }}"""
 
 
-def _build_rectification_system_prompt(business_type: str, materials: Dict[str, str] = None) -> str:
+def _build_rectification_system_prompt(business_type: str, materials: Dict[str, str] = None, company: str = "") -> str:
     control_guide = get_control_activities_guide()
     coso_knowledge = get_knowledge_for_business_type(business_type)
     risk_clauses = get_risk_clauses_for_business_type(business_type)
-    regulations = get_regulations_for_business_type(business_type)
+    regulations = _regulation_context(business_type, company)
 
     if is_crossborder(business_type):
         persona = get_crossborder_system_intro(business_type)
@@ -351,9 +377,10 @@ def llm_rectification_node(state: ComplianceCheckState) -> Dict[str, Any]:
         return {"llm_rectification_enhancements": None}
 
     business_type = state.get("business_type", "通用")
+    company = state.get("company", (state.get("scope") or {}).get("company", ""))
     measures_text = _measures_to_text(measures)
     materials = state.get("input_materials", {})
-    system_prompt = _build_rectification_system_prompt(business_type, materials)
+    system_prompt = _build_rectification_system_prompt(business_type, materials, company)
 
     logger.info("LLM 整改增强：处理 %d 条整改措施", len(measures))
 
@@ -412,9 +439,9 @@ FOLLOWUP_SYSTEM_PROMPT = """你是一位专业的内部控制合规检查报告�
 """
 
 
-def _build_followup_system_prompt(business_type: str, materials: Dict[str, str] = None) -> str:
+def _build_followup_system_prompt(business_type: str, materials: Dict[str, str] = None, company: str = "") -> str:
     coso_knowledge = get_knowledge_for_business_type(business_type)
-    regulations = get_regulations_for_business_type(business_type)
+    regulations = _regulation_context(business_type, company)
 
     if is_crossborder(business_type):
         persona = (
@@ -456,7 +483,7 @@ def llm_followup_node(state: ComplianceCheckState) -> Dict[str, Any]:
     # W0-R5 修复：报告时点动态取运行当天（原 prompt 写死"当前为2026年7月"）
     as_of_display = (state.get("as_of") or datetime.now().strftime("%Y-%m-%d"))
 
-    system_prompt = _build_followup_system_prompt(business_type, materials)
+    system_prompt = _build_followup_system_prompt(business_type, materials, company)
 
     # 构建缺陷清单（附 LLM 白话解读）
     defect_text_parts = [f"共 {len(defect_table)} 项缺陷："]
@@ -581,11 +608,11 @@ CHECKLIST_SYSTEM_PROMPT = """你是一位专业的内部控制合规检查专家
 }}"""
 
 
-def _build_checklist_system_prompt(business_type: str, materials: Dict[str, str] = None) -> str:
+def _build_checklist_system_prompt(business_type: str, materials: Dict[str, str] = None, company: str = "") -> str:
     coso_knowledge = get_knowledge_for_business_type(business_type)
     checklist_guide = get_coso_checklist_guide()
     risk_clauses = get_risk_clauses_for_business_type(business_type)
-    regulations = get_regulations_for_business_type(business_type)
+    regulations = _regulation_context(business_type, company)
 
     if is_crossborder(business_type):
         persona = (
@@ -615,7 +642,7 @@ def llm_checklist_node(state: ComplianceCheckState) -> Dict[str, Any]:
     scope = state.get("scope") or {}
     materials = state.get("input_materials", {})
 
-    system_prompt = _build_checklist_system_prompt(business_type, materials)
+    system_prompt = _build_checklist_system_prompt(business_type, materials, company)
 
     scope_text = json.dumps({
         "company": company,

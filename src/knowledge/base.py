@@ -29,6 +29,20 @@ from .crossborder import (
     get_crossborder_regulations,
 )
 from .industries import get_industry_layer
+# W1 合并（2026-10-13）：版本 D 的 19 份制度库入库，作为条款引用的 ground-truth
+from .regulations import (
+    render_brief as _render_regulation_brief,
+    search_regulations,
+    search_fulltext as search_regulations_fulltext,
+    get_regulation,
+    list_regulations,
+    regulations_for_profile,
+)
+
+# 制度简报（可注入 prompt）：文号 + 章节结构 + 原文摘录，不改写条文
+CN_SOE_REGULATIONS: str = _render_regulation_brief(["gzw101", "gzw37", "gzw60", "gzw2025"])
+CN_LISTED_REGULATIONS: str = _render_regulation_brief(["ck30", "pjzy", "sjzy", "jd1", "jd2"])
+CN_BASE_REGULATIONS: str = _render_regulation_brief(["jbgs", "yyzy7"])
 
 COSO_FRAMEWORK = """
 【COSO内部控制框架 - 2013年版（Internal Control — Integrated Framework）】
@@ -374,6 +388,40 @@ CHINESE_IC_FRAMEWORK = """
 - 标志性意义：内部控制从部门规章提升为法律层面的法定义务
 - 明确了内部会计监督是内部控制的组成部分
 - 新法还明确了"管理层—会计人员—审计机构"的责任清单，强化了董事会对内控的首要责任
+
+八、《中央企业违规经营投资责任追究实施办法（试行）》(国资委令第37号)
+来源：国资委令第37号，2018年7月13日发布，2018年8月30日起施行
+适用：国资委代表国务院履行出资人职责的国家出资企业（中央企业）
+要点：
+- 追责对象：违反规定、未履行或未正确履行职责，造成国有资产损失或其他严重不良后果的经营管理人员
+- 四项原则：依法依规问责（重大决策终身问责）、客观公正定责（落实"三个区分开来"）、
+  分级分层追责、惩治教育与制度建设相结合
+- 与内控检查的衔接：内控缺陷若导致国有资产损失，可作为责任追究的事实依据线索
+
+九、《关于深化中央企业内部审计监督工作的实施意见》(国资发监督规〔2020〕60号)
+来源：国资委，2020年10月发布
+要点：
+- 领导体制：党委（党组）、董事会直接领导；董事长分管、为内部审计工作第一责任人；建立总审计师制度
+- 集团统一管控："上审下"体制，统一计划/标准/资源；二级及以下重要子企业设内审机构
+- 全覆盖与频次：对所属子企业每 5 年至少轮审 1 次；重大投资项目、重大风险领域、重要子企业每年至少 1 次
+- 结果签字背书：审计项目负责人与审计人员对审计结论和程序分别承担审计责任
+
+十、《关于强化上市公司及拟上市企业内部控制建设 推进内部控制评价和审计的通知》(财会〔2023〕30号)
+来源：财政部、中国证监会，2023年12月8日发布，自发布之日起施行
+要点：
+- 依据：《企业内部控制基本规范》(财会〔2008〕7号)及配套指引（合称企业内部控制规范体系）
+- 各上市公司持续优化内控、开展内控评价，并聘请会计师事务所对财务报告内部控制进行审计
+- 信息披露：每年随年报披露经董事会批准的内控评价报告 + 事务所出具的财务报告内控审计报告；
+  创业板和北交所上市公司自披露 2024 年年报起执行
+- 拟上市企业：自提交以 2024年12月31日 为审计截止日的申报材料开始，提供无保留意见的
+  财务报告内部控制审计报告
+- 审计质量：注册会计师遵照《企业内部控制审计指引》(财会〔2010〕11号附件3)及
+  《企业内部控制审计指引实施意见》(会协〔2011〕66号)执行，并关注非财务报告内控重大缺陷
+
+十一、《企业内部控制规范体系实施中相关问题解释》第1号(财会〔2012〕3号)、第2号(财会〔2012〕18号)
+来源：财政部，2012年发布
+要点：对基本规范及配套指引实施中的口径争议（如缺陷认定、评价范围、实施主体等）作统一解释，
+     是缺陷认定与评价结论的重要口径依据。
 """
 
 RISK_ASSESSMENT_GUIDE = """
@@ -1574,6 +1622,13 @@ class KnowledgeRetriever:
 
         # 中国法规体系
         "cn_ic":         ("中国企业内部控制规范体系", CHINESE_IC_FRAMEWORK, ["CN", "regulation", "internal_control", "laws"]),
+        # W1 新增：制度库分组简报（国资委系列 / 上市公司系列 / 基本规范与应用指引）
+        "cn_soe":        ("中央企业内控与监管制度（国资委 101/37/60 号等）", CN_SOE_REGULATIONS,
+                          ["CN", "regulation", "soe", "gzw", "state_owned", "央企", "国企"]),
+        "cn_listed":     ("上市公司内控建设与评价审计（财会〔2023〕30号等）", CN_LISTED_REGULATIONS,
+                          ["CN", "regulation", "listed", "csrc", "disclosure", "上市公司", "IPO"]),
+        "cn_base":       ("企业内控基本规范与应用指引（原文摘录）", CN_BASE_REGULATIONS,
+                          ["CN", "regulation", "basic", "application_guide", "基本规范", "应用指引"]),
 
         # SOX / 上市公司专项
         "sox_404":       ("SOX 404 财务报告内控", SOX_404_FRAMEWORK, ["US", "sox", "icfr", "pcAOB", "listed_company", "audit"]),
@@ -1600,15 +1655,15 @@ class KnowledgeRetriever:
 
     # S0-S8 工作流步骤 → 需要的知识类别
     WORKFLOW_MAP = {
-        "S0": ["coso_ic", "iia_model", "cn_ic", "sox_404"],  # 立项：理解内控全景+SOX适用性判断
-        "S1": ["cn_ic", "iso_37301", "sox_404"],  # 政策匹配：查法规+SOX要求
+        "S0": ["coso_ic", "iia_model", "cn_ic", "sox_404", "cn_soe", "cn_listed"],  # 立项：内控全景+适用性判断（含央企/上市监管依据）
+        "S1": ["cn_ic", "iso_37301", "sox_404", "cn_base", "cn_listed"],  # 政策匹配：查法规+SOX要求+制度原文
         "S2": ["risk_guide", "fraud", "anti_fraud", "coso_erm", "iso_31000"],  # 风险识别：评估框架+舞弊风险
         "S3": ["control_guide", "sod_matrix", "evaluation", "itgc"],  # 控制测试：SoD+测试方法+ITGC
-        "S4": ["defect_grading", "fraud", "anti_fraud", "sox_404"],  # 缺陷定级+SOX缺陷口径
-        "S5": ["iia_model", "cn_ic", "csa"],  # 整改方案：角色分工+自评
+        "S4": ["defect_grading", "fraud", "anti_fraud", "sox_404", "cn_listed"],  # 缺陷定级+SOX缺陷口径+评价指引口径
+        "S5": ["iia_model", "cn_ic", "csa", "cn_soe"],  # 整改方案：角色分工+自评+央企整改/追责要求
         "S6": ["evaluation", "csa"],  # 验证闭环：评价方法
-        "S7": ["iia_model", "iso_37301", "sox_404"],  # 报告输出：治理+合规框架+SOX报告要素
-        "S8": ["manual_template", "control_guide", "sod_matrix", "cn_ic", "itgc"],  # 建制度+IT控制
+        "S7": ["iia_model", "iso_37301", "sox_404", "cn_listed"],  # 报告输出：治理+合规框架+上市披露要素
+        "S8": ["manual_template", "control_guide", "sod_matrix", "cn_ic", "itgc", "cn_base"],  # 建制度+IT控制
     }
 
     @classmethod
