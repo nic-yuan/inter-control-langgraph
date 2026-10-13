@@ -21,7 +21,7 @@ if _AGENT_ROOT not in sys.path:
 
 from src.ic_specialist.director import run_specialist_check
 from src.ic_specialist import templates as T
-from src.ic_specialist.prefill_templates import get_prefill_template
+from src.ic_specialist.prefill_templates import get_prefill_template, normalize_answers
 from src.policy_radar import format_alerts
 from src.persistence import get_store
 from src.parser import parse_file
@@ -137,6 +137,23 @@ def _extract_input_materials(form: dict) -> dict:
     return materials
 
 
+def _extract_questionnaire(form: dict) -> dict:
+    """从表单提取问卷回答。
+
+    问卷项由插件题库决定（不再写死 12 项），因此这里遍历全部已知键。
+    **未回答（空值）不入 questionnaire**：留空是"未回答"不是"已检查且无问题"，
+    计入作答数会制造"全都查过了"的假象。
+    """
+    from src import plugins as _plugins
+    q = {}
+    for k in _plugins.known_question_keys():
+        v = form.get("q_" + k) or form.get(k) or ""
+        v = str(v).strip()
+        if v:
+            q[k] = v
+    return q
+
+
 def _build_case(form: dict, uploaded_files: dict = None, uploaded_interviews: list = None) -> dict:
     platforms = form.getlist("platforms") if hasattr(form, "getlist") else form.get("platforms", [])
     if isinstance(platforms, str):
@@ -157,20 +174,7 @@ def _build_case(form: dict, uploaded_files: dict = None, uploaded_interviews: li
         "annual_revenue": form.get("annual_revenue", ""),
         "main_business": form.get("main_business", ""),
         "org_structure": form.get("org_structure", ""),
-        "questionnaire": {
-            "supplier_qualification": form.get("supplier_qualification", ""),
-            "segregation_of_duties": form.get("segregation_of_duties", ""),
-            "vat_registration": form.get("vat_registration", ""),
-            "refund_second_check": form.get("refund_second_check", ""),
-            "cross_border_fx_compliance": form.get("cross_border_fx_compliance", ""),
-            "platform_sla_monitor": form.get("platform_sla_monitor", ""),
-            "ip_screening": form.get("ip_screening", ""),
-            "data_security_control": form.get("data_security_control", ""),
-            "it_access_review": form.get("it_access_review", ""),
-            "it_change_approval": form.get("it_change_approval", ""),
-            "fraud_whistleblower": form.get("fraud_whistleblower", ""),
-            "management_override_risk": form.get("management_override_risk", ""),
-        },
+        "questionnaire": _extract_questionnaire(form),
         "uploaded_files": uploaded_files or {},
         "uploaded_interviews": uploaded_interviews or [],
         "input_materials": _extract_input_materials(form),
@@ -202,9 +206,57 @@ def _render_docs(result: dict) -> dict:
 # Routes
 # ---------------------------------------------------------------------------
 
+def _render_questionnaire_section() -> str:
+    """按插件题库动态渲染问卷区。
+
+    新增检查域后表单自动多出对应题目，无需改前端 —— 与后端插件机制一致。
+    选项统一为「是 / 否」：反向措辞规则由"否"触发，正向措辞规则由"是"触发，
+    因此同一组选项对两类规则都成立。
+    """
+    from src import plugins as _plugins
+    bank = _plugins.question_bank()
+    if not bank:
+        return ""
+    groups: Dict[str, list] = {}
+    for b in bank:
+        groups.setdefault(b["plugin_name"], []).append(b)
+    total = len(bank)
+    html = [
+        '    <div class="section">',
+        f'      <h3>第二层：控制现状问卷（{total} 项，按检查域分组）</h3>',
+        '      <p style="font-size:11px;color:#9ca3af;margin:0 0 6px">'
+        '请逐一回答，用于风险识别与控制测试。<b>留空视为未回答</b>，'
+        '不会据此认定缺陷；未回答项越多，检查覆盖面越低。</p>',
+    ]
+    for pname, items in groups.items():
+        std = items[0].get("standard_ref", "")
+        html.append(f'      <details style="margin-bottom:6px">')
+        html.append(f'      <summary style="font-size:12px;font-weight:600;cursor:pointer;'
+                    f'color:#374151">{pname}（{len(items)} 项）'
+                    f'<span style="font-weight:400;color:#9ca3af"> · {std}</span></summary>')
+        for b in items:
+            key = b["key"]
+            yes_label = "是（存在该风险迹象）" if b["positive"] else "是（已建立控制）"
+            no_label = "否（不存在）" if b["positive"] else "否（未建立/无）"
+            # value 用朴素的"是/否"：反向规则由"否"触发、正向规则由"是"触发，
+            # 同一组取值对两类规则都成立，也便于预填模板复用。
+            html.append(
+                f'      <label title="{std}">{b["question"]}</label>'
+                f'<select name="q_{key}" data-plugin="{b["plugin_id"]}">'
+                f'<option value="">未回答</option>'
+                f'<option value="是">{yes_label}</option>'
+                f'<option value="否">{no_label}</option>'
+                f'</select>'
+            )
+        html.append('      </details>')
+    html.append('    </div>')
+    return "\n".join(html)
+
+
 @app.route("/")
 def index():
-    return Response(PAGE_HTML, mimetype="text/html")
+    page = PAGE_HTML.replace("__QUESTIONNAIRE_SECTION__", _render_questionnaire_section())
+    return Response(page, mimetype="text/html")
 
 
 @app.route("/api/check", methods=["POST"])
@@ -404,6 +456,7 @@ def api_prefill():
         "platforms": template.get("platforms", []),
         "markets": template.get("markets", []),
         "questionnaire": template.get("questionnaire", {}),
+        "questionnaire_preset": normalize_answers(template.get("questionnaire", {})),
         "input_materials": template.get("input_materials", {}),
         "common_weaknesses": template.get("common_weaknesses", []),
     })
@@ -713,34 +766,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
     </div>
     <label class="chk"><input type="checkbox" name="has_existing_system"> 公司已有内控制度</label>
 
-    <div class="section">
-      <h3>第二层：控制现状问卷（12 项关键控制点）</h3>
-      <p style="font-size:11px;color:#9ca3af;margin:0 0 6px">请逐一回答，用于风险识别与控制测试（1-8 为基础项，9-12 为 ITGC/反舞弊专项）</p>
-      <label>1. 供应商准入是否有独立评审？</label>
-      <select name="supplier_qualification"><option value="">请选择</option><option>有独立评审</option><option>采购经理直接定，无准入评审</option></select>
-      <label>2. 不相容职务是否分离？（采购与付款、收款与记账）</label>
-      <select name="segregation_of_duties"><option value="">请选择</option><option>是</option><option>否</option></select>
-      <label>3. 是否已注册目的国 VAT / 税务登记？</label>
-      <select name="vat_registration"><option value="">请选择</option><option>已注册</option><option>未注册</option></select>
-      <label>4. 退货退款是否有二次复核？</label>
-      <select name="refund_second_check"><option value="">请选择</option><option>是</option><option>否</option></select>
-      <label>5. 跨境收款是否做外汇合规核对？</label>
-      <select name="cross_border_fx_compliance"><option value="">请选择</option><option>有</option><option>没有</option></select>
-      <label>6. 是否监控平台履约时效 SLA？</label>
-      <select name="platform_sla_monitor"><option value="">请选择</option><option>是</option><option>否</option></select>
-      <label>7. 上架前是否有知识产权筛查？</label>
-      <select name="ip_screening"><option value="">请选择</option><option>是</option><option>否</option></select>
-      <label>8. 跨境用户数据是否有出境合规与权限管控？</label>
-      <select name="data_security_control"><option value="">请选择</option><option>是</option><option>否</option></select>
-      <label>9. 是否定期执行 IT 用户权限复核（UAR）？</label>
-      <select name="it_access_review"><option value="">请选择</option><option>是，季度复核</option><option>否</option><option>无</option></select>
-      <label>10. 系统变更是否经独立审批和测试后上线？</label>
-      <select name="it_change_approval"><option value="">请选择</option><option>是</option><option>否</option><option>无</option></select>
-      <label>11. 是否建立匿名举报热线？</label>
-      <select name="fraud_whistleblower"><option value="">请选择</option><option>是</option><option>否</option><option>无</option></select>
-      <label>12. 是否存在管理层凌驾于内部控制之上的迹象？</label>
-      <select name="management_override_risk"><option value="">请选择</option><option>否</option><option>是</option><option>存在</option></select>
-    </div>
+    __QUESTIONNAIRE_SECTION__
 
     <div class="section">
       <h3>第三层：行业标准输入资料（13 项）</h3>
@@ -936,11 +962,10 @@ function buildFormData(){
   fd.set("has_existing_system",document.querySelector("input[name=has_existing_system]").checked?"on":"");
   document.querySelectorAll("input[name=platforms]:checked").forEach(c=>fd.append("platforms",c.value));
   document.querySelectorAll("input[name=markets]:checked").forEach(c=>fd.append("markets",c.value));
-  // 问卷字段
-  ["supplier_qualification","segregation_of_duties","vat_registration","refund_second_check",
-   "cross_border_fx_compliance","platform_sla_monitor","ip_screening","data_security_control",
-   "it_access_review","it_change_approval","fraud_whistleblower","management_override_risk"]
-   .forEach(n=>{let e=document.querySelector(`select[name=${n}]`);if(e)fd.set(n,e.value)});
+  // 问卷字段：由插件题库动态生成，遍历 q_ 前缀的 select
+  document.querySelectorAll("select[name^='q_']").forEach(e=>{
+    if(e.value) fd.set(e.name, e.value);
+  });
   // 行业标准输入资料
   ["org_chart","job_description","policy_manual","business_process","major_decision_rules",
    "contract_registry","asset_inventory","budget_execution","bank_reconciliation",
@@ -1071,12 +1096,13 @@ async function autoPrefill(){
       });
     }
 
-    // 问卷12项
-    let q=j.questionnaire||{};
-    ["supplier_qualification","segregation_of_duties","vat_registration","refund_second_check",
-     "cross_border_fx_compliance","platform_sla_monitor","ip_screening","data_security_control",
-     "it_access_review","it_change_approval","fraud_whistleblower","management_override_risk"]
-     .forEach(n=>{let e=document.querySelector(`select[name=${n}]`);if(e&&q[n]){e.value=q[n];e.classList.add("prefill-flash")}});
+    // 问卷：使用服务端归一化后的取值（模板原文可能是"未注册"等自由文本，
+    // 与表单的"是/否"选项不一一对应，故由服务端按规则极性归一化后下发）
+    let q=j.questionnaire_preset||{};
+    document.querySelectorAll("select[name^='q_']").forEach(e=>{
+      let k=e.name.slice(2);
+      if(q[k]){e.value=q[k];e.classList.add("prefill-flash")}
+    });
 
     // 输入资料13项
     let m=j.input_materials||{};

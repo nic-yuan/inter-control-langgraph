@@ -728,7 +728,24 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "questionnaire_coverage": _questionnaire_coverage(state),
         # 证据清单：供 Critic 校验"缺陷是否挂在真实证据上"
         "evidence_registry": _evidence_registry(state),
+        # 检查覆盖面：生效的检查域插件与所依据的权威文件
+        "check_coverage": _check_coverage(),
     }
+
+
+def _check_coverage() -> Dict[str, Any]:
+    """本次检查实际覆盖的检查域（插件）与权威依据。
+
+    只披露覆盖面而不声称"已按18项应用指引全面检查"——覆盖面由实际生效的规则决定。
+    """
+    try:
+        from src import plugins as _plugins
+        return {
+            "plugin_stats": _plugins.coverage_stats(),
+            "standards_covered": _plugins.standards_covered(),
+        }
+    except Exception:
+        return {}
 
 
 def _evidence_registry(state: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -755,16 +772,22 @@ def _questionnaire_coverage(state: Dict[str, Any]) -> Dict[str, Any]:
 
     未识别项必须暴露：静默丢弃会让使用者误以为"填了就等于查了"。
     """
+    # 动态取键：插件注册后新增的检查项必须计入"已知"，否则会被误报为未识别
+    try:
+        from src import plugins as _plugins
+        known = tuple(_plugins.known_question_keys())
+    except Exception:
+        known = tuple(QUESTIONNAIRE_KEYS)
     q = state.get("questionnaire") or {}
     if not isinstance(q, dict):
         return {"recognized_keys": [], "unrecognized_keys": [],
-                "known_key_count": len(QUESTIONNAIRE_KEYS), "unrecognized_count": 0}
-    recognized = sorted(k for k in q if k in QUESTIONNAIRE_KEYS)
-    unrecognized = sorted(k for k in q if k not in QUESTIONNAIRE_KEYS)
+                "known_key_count": len(known), "unrecognized_count": 0}
+    recognized = sorted(k for k in q if k in known)
+    unrecognized = sorted(k for k in q if k not in known)
     return {
         "recognized_keys": recognized,
         "unrecognized_keys": unrecognized,
-        "known_key_count": len(QUESTIONNAIRE_KEYS),
+        "known_key_count": len(known),
         "unrecognized_count": len(unrecognized),
     }
 

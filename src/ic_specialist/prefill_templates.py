@@ -13,6 +13,31 @@
 from typing import Dict, Any
 
 
+def normalize_answers(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """把行业模板里的自由文本回答归一化为表单可选项「是 / 否」。
+
+    模板原文是口语化的（"未注册"、"采购经理直接定，无准入评审"），
+    而表单选项是"是/否"。这里用规则本身的触发语义反推该选哪一项：
+    命中规则 = 该回答表明存在缺陷 → 反向规则选"否"、正向规则选"是"。
+    归一化失败（无法判定）时返回空，交由用户自行选择 —— 不猜。
+    """
+    try:
+        from src.plugins import rule_index
+        from src.plugins.spec import rule_matches
+    except Exception:
+        return {}
+    idx = rule_index()
+    out: Dict[str, Any] = {}
+    for key, val in (raw or {}).items():
+        rule = idx.get(key)
+        text = str(val or "").strip()
+        if not rule or not text:
+            continue
+        hit = rule_matches(rule, text)
+        out[key] = ("是" if rule.positive else "否") if hit else ("否" if rule.positive else "是")
+    return out
+
+
 # ======================================================================
 # 预填模板：每个行业一套
 # ======================================================================

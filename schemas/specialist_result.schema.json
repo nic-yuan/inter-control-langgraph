@@ -209,6 +209,49 @@
         },
         "additionalProperties": false
       }
+    },
+    "check_coverage": {
+      "type": "object",
+      "description": "检查覆盖面披露：本次实际生效的检查域插件与所依据的权威文件。新增检查域由插件提供，报告须披露覆盖面，避免『只查了默认几项却当成全面检查』",
+      "properties": {
+        "plugin_stats": {
+          "type": "object",
+          "properties": {
+            "plugin_total": {
+              "type": "integer"
+            },
+            "plugin_active": {
+              "type": "integer"
+            },
+            "rule_total": {
+              "type": "integer"
+            },
+            "rule_active": {
+              "type": "integer"
+            },
+            "inactive": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "domains": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "standards_covered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
     }
   }
 }
