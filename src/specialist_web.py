@@ -13,13 +13,14 @@
 """
 
 import os, sys, json, io
+from typing import Dict, Any
 from flask import Flask, request, jsonify, Response, send_file
 
 _AGENT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _AGENT_ROOT not in sys.path:
     sys.path.insert(0, _AGENT_ROOT)
 
-from src.ic_specialist.director import run_specialist_check
+from src.ic_specialist.director import run_specialist_check, decide_effectiveness
 from src.ic_specialist import templates as T
 from src.ic_specialist.prefill_templates import get_prefill_template, normalize_answers
 from src.policy_radar import format_alerts
@@ -296,6 +297,36 @@ def index():
     return Response(page, mimetype="text/html")
 
 
+def _score_summary(result: Dict[str, Any], docs: Dict[str, str] = None) -> Dict[str, Any]:
+    """把产出质量分与量化看板挂到摘要上。
+
+    这两项是判断"这份报告能信几分"的唯一抓手，此前只存在于 JSON 里，
+    界面上看不到 —— 使用者拿到满分报告和低质量报告长得一模一样。
+    任一组件失败都不影响主流程，但要在界面上显示"未评估"而不是假装没有。
+    """
+    out: Dict[str, Any] = {"quality_score": None, "quality_verdict": "未评估",
+                           "health_score": None, "risk_index": None}
+    try:
+        from src.metrics.quality import assess
+        rep = assess(result, docs or {})
+        out["quality_score"] = rep.get("total")
+        out["quality_verdict"] = rep.get("verdict") or "未评估"
+    except Exception as e:      # 评分失败不得拖垮检查
+        app.logger.warning("质量评分失败: %s", e)
+        out["quality_verdict"] = "评估失败"
+    try:
+        from src.metrics.dashboard import build_dashboard
+        dash = build_dashboard(result)
+        out["health_score"] = (dash.get("health") or {}).get("overall_score")
+        out["health_level"] = (dash.get("health") or {}).get("risk_level") or ""
+        comp = ((dash.get("risk") or {}).get("composite_index") or {})
+        out["risk_index"] = comp.get("value")
+        out["risk_level"] = comp.get("level") or ""
+    except Exception as e:
+        app.logger.warning("量化看板失败: %s", e)
+    return out
+
+
 @app.route("/api/check", methods=["POST"])
 def api_check():
     form = request.form if request.form else request.get_json(force=True, silent=True) or {}
@@ -332,6 +363,7 @@ def api_check():
                 "verification_total": s["verification_total"],
                 "policy_count": s["policy_count"], "ic_built": s["ic_built"],
             }
+            summary.update(_score_summary(out))
             # 持久化
             case_id = _store.save_case(case, {"summary": summary, **out}, docs)
             return jsonify({"summary": summary, "docs": docs, "case_id": case_id})
@@ -340,10 +372,10 @@ def api_check():
 
     result = run_specialist_check(case)
     _s = result["defect_summary"]
-    _major = _s.get("重大缺陷", 0)
-    _important = _s.get("重要缺陷", 0)
-    _rating = "无效" if _major > 0 else ("一般" if _important > 0 else "有效")
     docs = _render_docs(result)
+    # 结论必须走统一入口：直接按缺陷数判等级会绕过 W7 的输入充分性闸门，
+    # 导致"一项没查也给有效"。
+    _rating, _basis = decide_effectiveness(_s, result.get("input_sufficiency") or {})
     summary = {
         "company": result["scope"]["company"], "findings": result["findings_count"],
         "major": _s["重大缺陷"], "important": _s["重要缺陷"], "general": _s["一般缺陷"],
@@ -353,6 +385,7 @@ def api_check():
         "policy_count": len(result["policy_alerts"]),
         "ic_built": "ic_system" in result,
     }
+    summary.update(_score_summary(result, docs))
     # 持久化
     case_id = _store.save_case(case, result, docs)
     return jsonify({"summary": summary, "docs": docs, "case_id": case_id})
@@ -1128,7 +1161,12 @@ async function runCheck(){
     document.getElementById("summary").innerHTML=
       `公司：<b>${s.company}</b> ｜ 有效性：<b style="color:${s.effectiveness==='有效'?'#0f6e56':s.effectiveness==='一般'?'#92400e':'#dc2626'}">${s.effectiveness||'未评级'}</b><br>`+
       `发现 <b>${s.findings}</b> 项 → 重大 <b>${s.major}</b>/重要 <b>${s.important}</b>/一般 <b>${s.general}</b> ｜ `+
-      `整改闭环 <b>${s.verification_closed}/${s.verification_total}</b> ｜ 政策待办 <b>${s.policy_count}</b> ｜ 内控制度：<b>${s.ic_built?"已生成":"不适用"}</b>`;
+      `整改闭环 <b>${s.verification_closed}/${s.verification_total}</b> ｜ 政策待办 <b>${s.policy_count}</b> ｜ 内控制度：<b>${s.ic_built?"已生成":"不适用"}</b>`+
+      `<div style="margin-top:6px;font-size:12px;color:#4b5563;border-top:1px dashed #d1d5db;padding-top:6px">`+
+      `产出质量 <b style="color:${(s.quality_score||0)>=80?'#0f6e56':(s.quality_score||0)>=60?'#92400e':'#dc2626'}">${s.quality_score!=null?s.quality_score+' 分':'—'}</b>`+
+      `（${s.quality_verdict}） ｜ 内控健全度 <b>${s.health_score!=null?s.health_score:'未出分'}</b>`+
+      ` ｜ 风险指数 <b>${s.risk_index!=null?s.risk_index:'未出分'}</b>`+
+      `<br><span style="color:#6b7280">分数仅反映本次检查的可核验程度，不代表被检查方内控的实际水平。</span></div>`;
     // 显示导出按钮
     let eb=document.getElementById("exportBar");eb.style.display="flex";
     document.getElementById("caseIdLabel").textContent="案例ID: "+(j.case_id||"").substring(0,8);

@@ -393,10 +393,24 @@ class TestCitationCheck(unittest.TestCase):
         out = _with_citation_warning(report)
         self.assertIn("引用核验提示", out)
 
-    def test_followup_node_silent_when_clean(self):
+    def test_followup_node_marks_clean_result(self):
+        """核验通过也必须留痕：'没报警'与'没核验'在报告里不能长得一样。"""
         from src.graph.specialist_llm_nodes import _with_citation_warning
         report = "本报告依据国资委令第37号编制。"
-        self.assertEqual(report, _with_citation_warning(report))
+        out = _with_citation_warning(report)
+        self.assertIn(report, out)                  # 原文不得被改写
+        self.assertIn("未发现疑似编造", out)          # 但必须写明已比对
+        self.assertNotIn("引用核验提示", out)
+
+    def test_followup_node_discloses_when_checker_broken(self):
+        """核验组件异常时不得静默通过 —— 必须声明未核验。"""
+        import unittest.mock as mock
+        from src.graph import specialist_llm_nodes as LN
+        from src.safety import citation_check as CC
+        with mock.patch.object(CC, "screen_text", side_effect=RuntimeError("boom")):
+            out = LN._with_citation_warning("本报告依据国资委令第37号编制。")
+        self.assertIn("未执行制度引用核验", out)
+        self.assertIn("须人工核对", out)
 
 
 class TestReportRendering(unittest.TestCase):

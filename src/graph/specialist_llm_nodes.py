@@ -574,7 +574,9 @@ def llm_followup_node(state: ComplianceCheckState) -> Dict[str, Any]:
 def _with_citation_warning(report: str) -> str:
     """对 LLM 报告做制度引用核验，发现疑似编造时附加警示段落。
 
-    核验失败（模块不可用）时原样返回，绝不因安全组件异常吞掉报告。
+    W6 收口要求：安全组件失效**不得静默**。核验跑不起来时，报告里必须写明
+    「未做引用核验」，否则读者会默认「已核验通过」——这跟核验通过无法区分，
+    等于用一次异常换取了一份看似干净实际未检的报告。
     """
     if not report:
         return report
@@ -585,9 +587,15 @@ def _with_citation_warning(report: str) -> str:
         if warning:
             logger.warning("报告引用核验：疑似编造文号 %d 处", len(screen.fabricated))
             return report + warning
-    except Exception as e:      # 安全组件异常不得影响主流程
-        logger.warning("报告引用核验失败（已跳过）: %s", e)
-    return report
+        # 核验通过也要留痕，否则"没报警"与"没核验"在报告里长得一样
+        return report + (
+            "\n\n---\n\n> 本报告所引制度文号已与制度库比对，未发现疑似编造。\n")
+    except Exception as e:
+        logger.warning("报告引用核验失败: %s", e)
+        return report + (
+            "\n\n---\n\n> **注意**：本次报告**未执行制度引用核验**"
+            f"（核验组件异常：{type(e).__name__}）。"
+            "报告中的制度文号未经自动比对，须人工核对原文后方可对外提供。\n")
 
 
 # ---------------------------------------------------------------------------

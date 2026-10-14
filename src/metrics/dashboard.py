@@ -131,7 +131,7 @@ def build_dashboard(result: Dict[str, Any]) -> Dict[str, Any]:
         dec["defect_desc"] = d.get("description")
         dispositions.append(dec)
 
-    return {
+    dash = {
         "health": health,
         "risk": risk,
         "dispositions": dispositions,
@@ -151,6 +151,49 @@ def build_dashboard(result: Dict[str, Any]) -> Dict[str, Any]:
             "监督覆盖缺口": "100 × (1 − 问卷覆盖率)",
         },
     }
+    _apply_coverage_gate(dash, cov_rate, suff)
+    return dash
+
+
+# 覆盖率门槛：低于此值不出分（沿用 risk_scoring 的硬规则）
+COVERAGE_MIN_FOR_SCORE = 0.4
+
+
+def _apply_coverage_gate(dash: Dict[str, Any], cov_rate: float,
+                         suff: Dict[str, Any]) -> None:
+    """覆盖率不足 / 输入不足以支撑结论时，把分数撤掉。
+
+    **为什么必须在建板时就做，而不是只在渲染时做**：此前门槛只写在
+    `render_dashboard_markdown` 里，`build_dashboard` 仍返回 100 分。
+    于是零输入的检查在界面上显示"内控健全度 100 分、低风险"——
+    这正是本产品全力防范的"没查 = 没问题"。任何消费方（Web 摘要、
+    交付包、API）拿到的都必须是撤分后的结果。
+    """
+    dim_cov = ((dash.get("health") or {}).get("completeness") or {}).get("coverage_ratio", 1.0)
+    reasons: List[str] = []
+    if cov_rate < COVERAGE_MIN_FOR_SCORE:
+        reasons.append(f"问卷覆盖率 {cov_rate:.0%} < {COVERAGE_MIN_FOR_SCORE:.0%}")
+    if dim_cov is not None and dim_cov < COVERAGE_MIN_FOR_SCORE:
+        reasons.append(f"维度有效权重覆盖率 {dim_cov:.0%} < {COVERAGE_MIN_FOR_SCORE:.0%}")
+    if suff and not suff.get("can_conclude", True):
+        reasons.append("输入不足以支撑结论")
+    if not reasons:
+        return
+
+    reason = "；".join(reasons)
+    h = dash.get("health") or {}
+    h["overall_score"] = None
+    h["risk_level"] = f"无法评定（{reason}）"
+    h["caveats"] = list(h.get("caveats") or []) + [
+        f"未出分原因：{reason}。此时不得依据本看板认定内控健全或风险低。"]
+    r = dash.get("risk") or {}
+    comp = r.get("composite_index") or {}
+    comp["value"] = None
+    comp["level"] = f"无法评定（{reason}）"
+    r["caveats"] = list(r.get("caveats") or []) + [
+        f"未出分原因：{reason}。检查未覆盖的领域风险未纳入计算。"]
+    dash["score_suppressed"] = True
+    dash["suppress_reason"] = reason
 
 
 def render_dashboard_markdown(dash: Dict[str, Any]) -> str:
@@ -164,11 +207,10 @@ def render_dashboard_markdown(dash: Dict[str, Any]) -> str:
     comp = (r.get("composite_index") or {}) if isinstance(r, dict) else {}
     rscore = comp.get("value")
     rlevel = comp.get("level") or ""
-    # 覆盖率不足时不出分：给数字等于用数字包装判断。
-    # 双重门槛：维度有效权重 < 0.4，或问卷覆盖率 < 0.4（问都问不全，谈何打分）。
-    dim_cov = (h.get("completeness") or {}).get("coverage_ratio", 1.0)
-    if dim_cov < 0.4 or float(dash.get("coverage_rate") or 0.0) < 0.4:
-        hscore, hlevel = None, "无法评定（覆盖率不足 40%）"
+    # 不出分时显示"—"与原因（撤分已在 build_dashboard 统一处理，此处只做兜底）
+    if dash.get("score_suppressed"):
+        hscore, hlevel = None, h.get("risk_level") or "无法评定"
+        rscore, rlevel = None, (comp.get("level") or "无法评定")
 
     lines += [
         "| 指标 | 数值 | 等级 | 方向 |", "|---|---|---|---|",

@@ -26,6 +26,9 @@ _DOC_TITLES = {
     "tracker": "十、整改跟踪台账",
     "ic_system": "十一、内控制度（从零建设）",
     "policy": "十二、政策雷达",
+    "dashboard": "十三、内控量化看板",
+    # 注：`quality`（产出质量评分）是对外交付物的自检结果，属内部工作底稿，
+    #     不进客户版 Word；需要时走 scripts/deliver.py package。
 }
 
 

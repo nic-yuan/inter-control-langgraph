@@ -101,5 +101,41 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("内控量化看板", md)
 
 
+    def test_09_零输入不得出分(self):
+        """零输入 → 健全度 100 分/低风险 = 用数字包装"没查"。
+
+        撤分必须在 build_dashboard 里完成，而不是只写在渲染函数里：
+        此前 Web 摘要直接消费 build_dashboard，拿到的是 100 分。
+        """
+        from src.metrics.dashboard import build_dashboard, render_dashboard_markdown
+        d = build_dashboard(_run())
+        self.assertTrue(d.get("score_suppressed"), "覆盖率不足必须撤分")
+        self.assertIsNone((d["health"] or {}).get("overall_score"),
+                          "零输入不得给健全度分")
+        self.assertIsNone(((d["risk"] or {}).get("composite_index") or {}).get("value"),
+                          "零输入不得给风险指数")
+        md = render_dashboard_markdown(d)
+        self.assertIn("无法评定", md)
+        self.assertNotIn("| 内控健全度分 | 100", md)
+
+    def test_10_撤分后所有消费方一致(self):
+        """Web 摘要与看板必须看到同一个撤分结果。"""
+        from src.specialist_web import app as flask_app
+        client = flask_app.test_client()
+        resp = client.post("/api/check", data={"company": "零输入主体"})
+        s = resp.get_json()["summary"]
+        self.assertEqual(s["effectiveness"], "无法评定")
+        self.assertIsNone(s["health_score"])
+        self.assertIsNone(s["risk_index"])
+        # 有充分输入时才出分
+        resp2 = client.post("/api/check", data={
+            "company": "充分输入主体", "check_domains": ["contract"],
+            "q_contract_sign_authority": "否", "q_seal_management": "无",
+            "q_contract_legal_review": "否", "q_contract_register": "无"})
+        s2 = resp2.get_json()["summary"]
+        self.assertIsNotNone(s2["health_score"], "覆盖充分时应出分")
+        self.assertIsNotNone(s2["risk_index"])
+
+
 if __name__ == "__main__":
     unittest.main()
