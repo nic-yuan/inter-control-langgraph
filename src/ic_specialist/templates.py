@@ -523,16 +523,28 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
     # 未识别问卷项必须披露：静默丢弃会让使用者误以为"填了就等于查了"
     cov = result.get("questionnaire_coverage") or {}
     unrec = cov.get("unrecognized_keys") or []
-    if unrec:
+    unclass = cov.get("unclassified_keys") or []
+    if unrec or unclass:
         lines += sec("资料覆盖与未识别项") + [""]
         lines += [
             f"- 本引擎检查规则覆盖问卷项 {cov.get('known_key_count', 0)} 类，本次实际命中 {len(cov.get('recognized_keys') or [])} 类。",
-            f"- **以下 {len(unrec)} 项问卷回答未进入任何检查规则**：{'、'.join(unrec)}",
-            "",
-            "> 上述回答既未被认定为控制有效，也未被识别为缺陷，**不代表无风险**。"
-            "如需覆盖，请补充对应检查规则或改由人工专业判断。",
-            "",
         ]
+        if unrec:
+            lines += [
+                f"- **以下 {len(unrec)} 项问卷回答未进入任何检查规则**：{'、'.join(unrec)}",
+                "",
+                "> 上述回答既未被认定为控制有效，也未被识别为缺陷，**不代表无风险**。"
+                "如需覆盖，请补充对应检查规则或改由人工专业判断。",
+                "",
+            ]
+        if unclass:
+            lines += [
+                f"- **以下 {len(unclass)} 项回答措辞无法自动判定控制是否存在**：{'、'.join(unclass)}",
+                "",
+                "> 这些回答既未被认定为缺陷，也**不代表控制有效**；系统不猜。"
+                "请由检查人员逐项确认后补充明确结论。",
+                "",
+            ]
     lines.append("---")
     lines.append(render_guardrails_block(result))
     return "\n".join(lines)

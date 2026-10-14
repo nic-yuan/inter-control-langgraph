@@ -73,6 +73,26 @@ def build_evidence_registry(case: Dict[str, Any]) -> List[Dict[str, Any]]:
     return registry
 
 
+def unclassified_answers(case: Dict[str, Any]) -> List[str]:
+    """已识别但无法判定控制存在性的回答键。
+
+    既不能据此认定缺陷，也不能据此认定"控制良好"。静默跳过等于假装判过了，
+    因此必须披露，交人工确认。
+    """
+    from src.plugins.spec import classify_answer
+    q = case.get("questionnaire") or {}
+    if not isinstance(q, dict):
+        return []
+    known = set(_scoped_keys(case))
+    out = []
+    for k, v in q.items():
+        if k not in known:
+            continue
+        if str(v or "").strip() and classify_answer(v) == "unknown":
+            out.append(k)
+    return out
+
+
 def unrecognized_question_keys(case: Dict[str, Any]) -> List[str]:
     """返回问卷中本引擎未识别的键（这些回答不会进入任何检查规则）。
 
@@ -987,6 +1007,9 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
             "unrecognized_keys": unrecognized,
             "known_key_count": len(scoped_keys),
             "unrecognized_count": len(unrecognized),
+            # 已识别但语义无法判定的回答：既不触发缺陷也不算"控制良好"，
+            # 静默跳过会让使用者以为已判定。必须逐项列出交人工确认。
+            "unclassified_keys": sorted(unclassified_answers(case)),
         },
         "check_domains": ([p.id for p in scoped] if scoped
                           else list(_plugins.domain_ids())),
