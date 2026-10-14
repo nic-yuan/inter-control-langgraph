@@ -196,5 +196,25 @@ class TestQualityScoring(unittest.TestCase):
         self.assertIn("检查覆盖面", md)
 
 
+    def test_22_结论无法评定时不得盖可交付章(self):
+        """报告写得再规范，结论是"无法评定"就不能当成交付成果发出去。"""
+        r = run_specialist_check({"company": "x", "check_domains": ["core_controls"],
+                                  "questionnaire": {"segregation_of_duties": "否",
+                                                    "it_access_review": "无"}})
+        self.assertFalse(r["input_sufficiency"]["can_conclude"])
+        self.assertEqual(r["effectiveness_rating"], "无法评定")
+        rep = Q.assess(r, _docs(r))
+        self.assertNotEqual(rep["verdict"], "可交付",
+                            "结论不可下时不得判定为可交付")
+        self.assertIn(rep["verdict"], ("需补充后交付", "不可交付"))
+
+    def test_23_可下结论时不被误压(self):
+        """反向保护：充分输入的专项检查仍应判为可交付。"""
+        r = run_specialist_check({"company": "x", "check_domains": ["contract"],
+                                  "questionnaire": {k: "否" for k in CONTRACT_KEYS}})
+        self.assertTrue(r["input_sufficiency"]["can_conclude"])
+        self.assertEqual(Q.assess(r, _docs(r))["verdict"], "可交付")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

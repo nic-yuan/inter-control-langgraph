@@ -212,6 +212,12 @@ def assess(result: Dict[str, Any], docs: Optional[Dict[str, str]] = None) -> Dic
     else:
         verdict = "不可交付"
 
+    # 结论不可下时不得盖"可交付"章：报告写得再规范，结论写的是"无法评定"，
+    # 交付出去只会让接收方误以为这是一份有结论的检查成果。
+    if verdict == "可交付" and not (result.get("input_sufficiency") or {}).get(
+            "can_conclude", True):
+        verdict = "需补充后交付"
+
     # 一票否决项：与分数无关，命中即不可交付
     blockers: List[str] = []
     if (result.get("input_sufficiency") or {}).get("answered_count") == 0:
