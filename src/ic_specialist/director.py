@@ -435,6 +435,11 @@ def build_scope(case: Dict[str, Any]) -> Dict[str, Any]:
 # ----------------------------------------------------------------------------
 
 def grade_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """把控制发现认定为缺陷。
+
+    排序后统一编号 D-01…：缺陷清单 → 整改建议 → 验证台账此前靠
+    「缺陷描述全文」互相引用，描述一改就断链，也无法在台账里做交叉索引。
+    """
     defects = []
     for f in findings:
         d = grade_defect(
@@ -453,9 +458,11 @@ def grade_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         d["loss_estimate"] = d.get("loss_amount")
         d["loss_hint"] = f.get("loss_hint")
         defects.append(d)
-    # 重大优先排序
+    # 重大优先排序后编号：编号稳定可追溯（报告、整改、验证共用同一套 D-xx）
     order = {"重大缺陷": 0, "重要缺陷": 1, "一般缺陷": 2}
     defects.sort(key=lambda x: order.get(x["severity"], 9))
+    for i, d in enumerate(defects, 1):
+        d["id"] = f"D-{i:02d}"
     return defects
 
 
@@ -655,6 +662,7 @@ def build_remediation(defects: List[Dict[str, Any]], case: Dict[str, Any]) -> Li
         d = x["defect"]
         measures.append({
             "id": f"M{i:02d}",
+            "defect_id": d.get("id") or "",
             "defect_ref": d["description"],
             "severity": d["severity"],
             "measure": x["measure"],

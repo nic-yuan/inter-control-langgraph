@@ -269,7 +269,7 @@ def render_defect_table_markdown(defects: List[Dict[str, Any]]) -> str:
     lines = [
         "# 内部控制缺陷认定表（S4）",
         "",
-        "| 序号 | 缺陷等级 | 定级口径 | 缺陷类型 | 所属领域 | COSO 要素 | 缺陷描述 | 依据 | 认定理由 |",
+        "| 缺陷编号 | 缺陷等级 | 定级口径 | 缺陷类型 | 所属领域 | COSO 要素 | 缺陷描述 | 依据 | 认定理由 |",
         "|------|---------|---------|---------|---------|-----------|---------|------|---------|",
     ]
     for i, d in enumerate(defects, 1):
@@ -281,7 +281,7 @@ def render_defect_table_markdown(defects: List[Dict[str, Any]]) -> str:
         else:
             quant = "定性（未量化）"
         lines.append(
-            f"| {i} | {d.get('severity','')} | {quant} | {d.get('defect_type','')} | {d.get('area','')} "
+            f"| {d.get('id') or f'D-{i:02d}'} | {d.get('severity','')} | {quant} | {d.get('defect_type','')} | {d.get('area','')} "
             f"| {d.get('coso_element','')} | {desc} | {_basis_cell(d)} | {reason} |"
         )
     lines.append("")
@@ -303,6 +303,8 @@ def render_remediation_markdown(measures: List[Dict[str, Any]]) -> str:
     ]
     for m in measures:
         ref = m.get("defect_ref", "").replace("|", "／")
+        if m.get("defect_id"):
+            ref = f"{m['defect_id']} {ref}"
         lines.append(
             f"| {m.get('id','')} | {ref} | {m.get('severity','')} | {m.get('measure','')} "
             f"| {m.get('responsible','')} | {m.get('deadline','')} | {m.get('control_objective','')} | {m.get('basis','')} |"
@@ -445,13 +447,17 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
     lines += _render_overview(result)
 
     lines += ["## 二、缺陷认定摘要"]
-    for d in defects:
-        lines.append(f"- 【{d.get('severity','')}｜{d.get('defect_type','')}】{d.get('area','')}：{d.get('description','')}")
+    for i, d in enumerate(defects, 1):
+        did = d.get("id") or f"D-{i:02d}"
+        lines.append(f"- 【{did}｜{d.get('severity','')}｜{d.get('defect_type','')}】"
+                     f"{d.get('area','')}：{d.get('description','')}")
     measures = result.get("remediation_measures", [])
     lines += ["", "## 三、整改建议", ""]
     if measures:
         for m in measures:
-            lines.append(f"- {m.get('id','')}（{m.get('severity','')}）：{m.get('measure','')}（责任：{m.get('responsible','')}；时限：{m.get('deadline','')}）")
+            did = f"（对应 {m['defect_id']}）" if m.get("defect_id") else ""
+            lines.append(f"- {m.get('id','')}（{m.get('severity','')}）{did}：{m.get('measure','')}"
+                         f"（责任：{m.get('responsible','')}；时限：{m.get('deadline','')}）")
     else:
         # 从零建制度路径（S8）不生成 S5/S6，此处不得留空标题
         lines.append("- 本次为「无现成制度 → 从零建立」路径（S8），整改建议将在内控制度发布后另行编制。")

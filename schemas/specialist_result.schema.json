@@ -158,6 +158,26 @@
         "type": "string"
       }
     },
+    "rcm": {
+      "type": "array",
+      "description": "风险控制矩阵（S3 工作底稿）"
+    },
+    "walkthrough": {
+      "type": "array",
+      "description": "穿行测试底稿（S3）"
+    },
+    "sampling": {
+      "type": "array",
+      "description": "抽样测试记录（S3）"
+    },
+    "findings": {
+      "type": "array",
+      "description": "控制发现原始清单（S2/S3，认定缺陷前的中间产物）"
+    },
+    "quality": {
+      "type": "object",
+      "description": "产出质量评分（覆盖面/依据可回溯/证据链/定级口径/报告完整性），用于交付前自检"
+    },
     "ic_system_doc": {
       "type": [
         "object",

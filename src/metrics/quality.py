@@ -46,7 +46,9 @@ OPTIONAL_DOC_KEYS = ("rcm", "walkthrough", "sampling", "verification", "policy")
 
 # 工作底稿类文档：本就留待现场补充（如抽样"待填"），占位符属预期，
 # 不算交付瑕疵。只有对外的交付文档出现占位符才扣分。
-WORKPAPER_KEYS = {"rcm", "walkthrough", "sampling"}
+# 工作底稿与待对方填写的函件模板：占位符属预期。
+# rcm/walkthrough/sampling 留待现场补充；mgmt_response 是交给被检查方签回的模板。
+WORKPAPER_KEYS = {"rcm", "walkthrough", "sampling", "mgmt_response"}
 
 # 未填占位符：出现在最终报告里等于把工作底稿草稿当交付物。
 # 只匹配"括号包裹的待填/需人工补充"这类结构，避免把正文里

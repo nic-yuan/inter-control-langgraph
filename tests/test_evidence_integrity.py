@@ -238,7 +238,7 @@ class TestBasisTraceability(unittest.TestCase):
                          signals={"is_key_control": True})
         md = render_defect_table_markdown([d])
         # 只检查数据行：表格底部有图例说明，含"未收录"字样属正常
-        row = [l for l in md.splitlines() if l.startswith("| 1 |")][0]
+        row = [l for l in md.splitlines() if l.startswith("| D-01 |")][0]
         self.assertIn("制度库原文可核验", row)
         self.assertIn("财会〔2010〕11号", row)
         self.assertNotIn("制度库未收录", row)

@@ -77,6 +77,8 @@ from src.ic_specialist.templates import (
     render_remediation_tracker_markdown,
 )
 from src.policy_radar import match_policy_alerts, format_alerts
+from src.metrics.quality import assess as quality_assess, \
+    render_markdown as quality_render
 from src.utils.logger import get_logger
 
 # LLM 模块（可选，懒加载避免触发 collectors 全量导入链）
@@ -369,7 +371,27 @@ def specialist_grade(state: ComplianceCheckState) -> Dict[str, Any]:
         })
     logger.info("S4 缺陷认定完成：重大 %d / 重要 %d / 一般 %d",
                 summary.get("重大缺陷", 0), summary.get("重要缺陷", 0), summary.get("一般缺陷", 0))
-    return {"defect_table": defects, "defect_summary": summary}
+    # S3 底稿建在 S4 之前，当时还没有缺陷编号；此处回填，
+    # 否则底稿里的"缺陷关联"列填的是风险编号 R-xx，读者以为是缺陷号，对不上台账。
+    rcm = _link_defect_refs(state.get("rcm"), defects)
+    return {"defect_table": defects, "defect_summary": summary, "rcm": rcm}
+
+
+def _link_defect_refs(rcm: Any, defects: List[Dict[str, Any]]) -> Any:
+    """把 RCM 的「缺陷关联」从风险编号回填为真正的缺陷编号 D-xx。"""
+    if not isinstance(rcm, list) or not rcm:
+        return rcm
+    by_desc = {d.get("description"): d.get("id") for d in defects if d.get("id")}
+    if not by_desc:
+        return rcm
+    for row in rcm:
+        if not isinstance(row, dict):
+            continue
+        risk = row.get("risk_description") or row.get("description")
+        did = by_desc.get(risk)
+        if did:
+            row["defect_ref"] = did
+    return rcm
 
 
 def specialist_remediate(state: ComplianceCheckState) -> Dict[str, Any]:
@@ -732,6 +754,16 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         docs["tracker"] = state["remediation_tracker"]
     docs["policy"] = format_alerts(state.get("policy_alerts", []))
 
+    # 产出质量评分随交付包一起出：让使用者看到"这份报告能信到什么程度"，
+    # 而不是拿到一份看不出可信边界的成品。评分是确定性的，不调 LLM。
+    quality = quality_assess({
+        "input_sufficiency": state.get("input_sufficiency"),
+        "defect_table": state.get("defect_table") or [],
+        "evidence_registry": _evidence_registry(state),
+        "questionnaire_coverage": _questionnaire_coverage(state),
+    }, docs)
+    docs["quality"] = quality_render(quality)
+
     summary = {
         "company": (state.get("scope") or {}).get("company"),
         "use_llm": bool(state.get("use_llm", False)),
@@ -760,6 +792,12 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "scope": state.get("scope") or {},
         "defect_table": state.get("defect_table") or [],
         "defects": state.get("defect_table") or [],
+        # 工作底稿是内控审计的核心交付物，此前只进 docs 不进信封，
+        # 调用方（导出/存档/复核）拿不到结构化的 RCM、穿行、抽样记录。
+        "rcm": state.get("rcm") or [],
+        "walkthrough": state.get("walkthrough") or [],
+        "sampling": state.get("sampling") or [],
+        "findings": state.get("findings") or [],
         "remediation_measures": state.get("remediation_measures") or [],
         "verification": state.get("verification") or {},
         "policy_alerts": state.get("policy_alerts") or [],
@@ -777,6 +815,7 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "evidence_registry": _evidence_registry(state),
         # 检查覆盖面：生效的检查域插件与所依据的权威文件
         "check_coverage": _check_coverage(state.get("check_domains") or None),
+        "quality": quality,
     }
 
 

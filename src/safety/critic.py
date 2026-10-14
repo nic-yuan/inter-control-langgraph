@@ -515,11 +515,23 @@ def _gate_mode6(payload: Dict[str, Any]) -> str:
             unfilled += 1
     if not unfilled:
         return "PASS"
-    # 底稿未填却已给出"有效"结论或已认定整改闭环 → 结论超前于证据
     rating = str(payload.get("effectiveness_rating") or "")
-    closed = (payload.get("verification") or {}).get("closed") or 0
-    if rating == "有效" or closed > 0:
+    # 底稿未执行却断言"有效" → 结论超前于证据，属虚假保证，必须拦。
+    if rating == "有效":
         return "FAIL"
+    # 整改闭环与"控制测试是否执行"是两回事：抽样底稿待填说明没做过抽样，
+    # 但整改证据是另一条证据链，可独立成立。因此只在
+    # "声称已闭环却拿不出任何整改证据"时才判失败（此前 closed>0 即 FAIL，
+    # 把提交了整改证据的复测场景一律误判为虚构程序）。
+    closed = (payload.get("verification") or {}).get("closed") or 0
+    if closed > 0:
+        rows = (payload.get("verification") or {}).get("rows") or []
+        evidenced = [r for r in rows
+                     if isinstance(r, dict)
+                     and str(r.get("evidence") or "").strip()
+                     and "尚未提交" not in str(r.get("evidence"))]
+        if not evidenced:
+            return "FAIL"
     return "PASS"
 
 
