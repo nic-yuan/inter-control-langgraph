@@ -147,6 +147,67 @@
     "effectiveness_basis": {
       "type": "string"
     },
+    "scope_note": {
+      "type": "string",
+      "description": "专项检查的范围声明：结论仅对声明域有效，未纳入范围的领域未作检查"
+    },
+    "check_domains": {
+      "type": "array",
+      "description": "本次检查生效的检查域插件 id；为空表示全量检查",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ic_system_doc": {
+      "type": [
+        "object",
+        "array"
+      ],
+      "description": "S8 从零新建的内控制度章节；仅在被检查方无现成内控时产出"
+    },
+    "input_sufficiency": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "输入充分性评估：回答率/资料完备性/能否支撑结论。结论与充分性必须一致",
+      "properties": {
+        "answered_count": {
+          "type": "integer"
+        },
+        "known_key_count": {
+          "type": "integer"
+        },
+        "coverage_rate": {
+          "type": "number"
+        },
+        "materials_completeness": {
+          "type": "string"
+        },
+        "materials_provided": {
+          "type": "integer"
+        },
+        "document_evidence": {
+          "type": "integer"
+        },
+        "interview_evidence": {
+          "type": "integer"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "can_conclude": {
+          "type": "boolean"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "findings_count": {
       "type": "integer",
       "minimum": 0

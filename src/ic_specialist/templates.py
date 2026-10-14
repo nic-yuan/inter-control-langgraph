@@ -307,7 +307,13 @@ def render_remediation_markdown(measures: List[Dict[str, Any]]) -> str:
             f"| {m.get('id','')} | {ref} | {m.get('severity','')} | {m.get('measure','')} "
             f"| {m.get('responsible','')} | {m.get('deadline','')} | {m.get('control_objective','')} | {m.get('basis','')} |"
         )
-    lines.append("")
+    lines += [
+        "",
+        "> **整改时限口径**：按缺陷等级封顶（重大 30 天 / 重要 45 天 / 一般 60 天），"
+        "与该项控制的客观工期取较小值；同级内不早于更高等级缺陷的时限，"
+        "确保整改排序与风险等级一致。时限自报告日起算。",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -336,6 +342,72 @@ def render_ic_system_markdown(ic_doc: Dict[str, str]) -> str:
         lines.append("")
     lines.append("> 本制度为依据通用内控框架生成的基线版本，须结合企业实际与法律顾问意见修订后发布。")
     return "\n".join(lines)
+
+
+def _render_overview(result: Dict[str, Any]) -> List[str]:
+    """报告「一、检查概况」：范围、依据、覆盖面、输入充分性、未查领域。
+
+    一份能单独发出的报告必须自带这些信息，否则读者无法判断结论的可信边界。
+    """
+    scope = result.get("scope") or {}
+    cov = result.get("check_coverage") or {}
+    stats = cov.get("plugin_stats") or {}
+    standards = cov.get("standards_covered") or []
+    suff = result.get("input_sufficiency") or {}
+    domains = result.get("check_domains") or []
+
+    lines = ["## 一、检查概况", ""]
+    scoped_names, scoped_rules = _scoped_domain_info(domains, stats)
+    if domains:
+        lines.append(f"- **检查范围**：专项检查 —— " + "、".join(scoped_names)
+                     + f"；范围内共 {scoped_rules} 项检查点（{len(domains)} 个检查域）。")
+    else:
+        lines.append(f"- **检查范围**：全量检查域 {stats.get('plugin_active', 0)} 个，"
+                     f"共 {stats.get('rule_active', 0)} 项检查点。")
+    if result.get("scope_note"):
+        lines.append(f"- **范围限制**：{result['scope_note']}")
+    if standards:
+        lines.append("- **检查依据**：" + "、".join(str(s) for s in standards))
+    if scope.get("business_mode") or scope.get("period"):
+        extra = []
+        if scope.get("business_mode"):
+            extra.append(f"业务模式 {scope['business_mode']}")
+        if scope.get("period"):
+            extra.append(f"检查期间 {scope['period']}")
+        lines.append("- **检查对象**：" + "；".join(extra))
+
+    # 输入充分性：结论的可信边界
+    if suff:
+        rate = suff.get("coverage_rate")
+        rate_txt = f"{rate:.0%}" if isinstance(rate, (int, float)) else "未知"
+        lines.append(
+            f"- **输入充分性**：问卷作答 {suff.get('answered_count', 0)}/{suff.get('known_key_count', 0)}"
+            f"（覆盖率 {rate_txt}），输入资料 {suff.get('materials_completeness', '未知')}"
+            f"，文档佐证 {suff.get('document_evidence', 0)} 份、访谈佐证 {suff.get('interview_evidence', 0)} 条"
+            f" —— 评估结论：**{suff.get('verdict', '未知')}**")
+        for lim in suff.get("limitations") or []:
+            lines.append(f"  - 局限：{lim}")
+        if not suff.get("can_conclude", True):
+            lines.append("  - **因输入不足，本报告不给出「有效」结论；未发现缺陷不等于无缺陷。**")
+    lines.append("")
+    return lines
+
+
+def _scoped_domain_info(domains: List[str], stats: Dict[str, Any]) -> tuple:
+    """把检查域 id 翻成可读名称，并统计范围内的检查点数。
+
+    直接把插件 id（如 core_controls）写进报告对读者无意义，
+    也掩盖了"范围外还有多少域没查"。
+    """
+    if not domains:
+        return [], 0
+    meta = {d.get("id"): d for d in (stats.get("domains") or [])}
+    names, rules = [], 0
+    for d in domains:
+        info = meta.get(d) or {}
+        names.append(info.get("name") or str(d))
+        rules += int(info.get("rules") or 0)
+    return names, rules
 
 
 def render_report_markdown(result: Dict[str, Any]) -> str:
@@ -367,11 +439,16 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
             "> 评级标准：0 项重大且 0 项重要 → 有效 ｜ 0 项重大但有 1+ 项重要 → 一般 ｜ 有 1+ 项重大 → 无效",
             "",
         ]
-    lines += ["## 一、缺陷认定摘要"]
+    # ---- 一、检查概况：让报告自包含 ----
+    # 此前范围/依据/覆盖面只在独立的《检查范围》文档里，
+    # 单独把《专项检查报告》发给被检查方时，读者看不到"查了什么、凭什么查、没查什么"。
+    lines += _render_overview(result)
+
+    lines += ["## 二、缺陷认定摘要"]
     for d in defects:
         lines.append(f"- 【{d.get('severity','')}｜{d.get('defect_type','')}】{d.get('area','')}：{d.get('description','')}")
     measures = result.get("remediation_measures", [])
-    lines += ["", "## 二、整改建议", ""]
+    lines += ["", "## 三、整改建议", ""]
     if measures:
         for m in measures:
             lines.append(f"- {m.get('id','')}（{m.get('severity','')}）：{m.get('measure','')}（责任：{m.get('responsible','')}；时限：{m.get('deadline','')}）")
@@ -384,9 +461,9 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
     else:
         # 无整改事项时不得留下空的"结论："
         verification_line = "- 本次未生成整改事项（S8 从零建制路径），暂无闭环验证数据。"
-    lines += ["", "## 三、整改验证", "", verification_line, ""]
+    lines += ["", "## 四、整改验证", "", verification_line, ""]
     alerts = result.get("policy_alerts", [])
-    lines += ["## 四、政策雷达主动提示", ""]
+    lines += ["## 五、政策雷达主动提示", ""]
     if alerts:
         for a in alerts:
             # 核实状态必须进交付物：未独立核实的条目不得与已核实条目混同呈现
@@ -402,13 +479,13 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
         lines.append("- （当前画像暂无匹配政策待办）")
     lines.append("")
     if "ic_system_doc" in result:
-        lines += ["## 五、内控制度建设", "", "- 标的公司暂无内控制度，已按业务类型与适用标准生成《内部控制系统制度》（见附件）。", ""]
+        lines += ["## 六、内控制度建设", "", "- 标的公司暂无内控制度，已按业务类型与适用标准生成《内部控制系统制度》（见附件）。", ""]
 
     # 未识别问卷项必须披露：静默丢弃会让使用者误以为"填了就等于查了"
     cov = result.get("questionnaire_coverage") or {}
     unrec = cov.get("unrecognized_keys") or []
     if unrec:
-        sec = "六" if "ic_system_doc" in result else "五"
+        sec = "七" if "ic_system_doc" in result else "六"
         lines += [
             f"## {sec}、资料覆盖与未识别项",
             "",

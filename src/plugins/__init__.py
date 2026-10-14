@@ -273,10 +273,14 @@ def question_bank(profile_text: str = "") -> List[Dict[str, Any]]:
     return items
 
 
-def standards_covered() -> List[str]:
-    """本次检查覆盖的权威依据清单（去重保序），用于报告披露检查覆盖面。"""
+def standards_covered(domain_ids: Optional[Iterable[str]] = None) -> List[str]:
+    """本次检查覆盖的权威依据清单（去重保序），用于报告披露检查覆盖面。
+
+    传入 domain_ids 时只统计范围内检查域所依据的文件：
+    专项检查只查了 1 个域，却在报告里宣称依据全套 18 项应用指引，属于夸大。
+    """
     out: List[str] = []
-    for p in active_plugins():
+    for p in (resolve_domains(domain_ids) if domain_ids else active_plugins()):
         for r in p.rules:
             if r.standard_ref and r.standard_ref not in out:
                 out.append(r.standard_ref)

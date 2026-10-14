@@ -301,12 +301,23 @@ class TestQuestionnaireCoverageDisclosed(unittest.TestCase):
 class TestNoEmptySection(unittest.TestCase):
     """交付质量：不得出现空标题。"""
 
+    @staticmethod
+    def _section(md: str, title: str) -> str:
+        """按标题取章节，不硬编码序号（章节增减时不必改测试）。"""
+        import re
+        heads = [(m.start(), m.group(0))
+                 for m in re.finditer(r"^## .+$", md, re.M)]
+        for i, (pos, head) in enumerate(heads):
+            if title in head:
+                end = heads[i + 1][0] if i + 1 < len(heads) else len(md)
+                return md[pos:end]
+        raise AssertionError(f"报告缺少章节：{title}（现有：{[h for _, h in heads]}）")
+
     def test_remediation_section_not_empty_on_s8_path(self):
-        """从零建制度路径不生成 S5/S6，原实现留下空的"## 二、整改建议"。"""
+        """从零建制度路径也必须出整改建议（原实现留下空的『整改建议』节）。"""
         out = run_specialist_graph(_case(vat_registration="未注册"), use_llm=False)
         md = out["docs"]["report"]
-        i = md.index("## 二、整改建议")
-        section = md[i:md.index("## 三、")]
+        section = self._section(md, "整改建议")
         body = [l for l in section.splitlines() if l.strip() and not l.startswith("##")]
         self.assertTrue(body, "整改建议节不得为空")
 
@@ -316,11 +327,8 @@ class TestNoEmptySection(unittest.TestCase):
         for name, doc in (out.get("docs") or {}).items():
             self.assertNotRegex(
                 doc, r"结论：\s*$", f"产出物 {name} 存在空白的结论项（多行模式需加 re.M）")
-        # 精确断言：S8 路径下整改验证须给出说明而非空白
         md = out["docs"]["report"]
-        self.assertIn("## 三、整改验证", md)
-        i = md.index("## 三、整改验证")
-        section = md[i:md.index("## 四、")]
+        section = self._section(md, "整改验证")
         self.assertNotIn("结论：\n", section)
         body = [l for l in section.splitlines()
                 if l.strip() and not l.startswith("##")]

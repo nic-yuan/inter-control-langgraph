@@ -227,8 +227,31 @@ def specialist_scope(state: ComplianceCheckState) -> Dict[str, Any]:
     """S0 立项与范围 + S1 了解与资料"""
     case = _state_to_case(state)
     scope = build_scope(case)
+    # 检查域与范围说明在 S0 就落 state：后续 S2 求值、S7 结论、最终信封都要读，
+    # 此前只在 S7 局部变量里算，导致最终产出里 check_domains/scope_note 丢失。
+    domains = list(case.get("check_domains") or [])
     logger.info("S0 立项与范围完成：%s / %s", scope.get("company"), scope.get("industry"))
-    return {"company": scope.get("company"), "scope": scope}
+    return {
+        "company": scope.get("company"),
+        "scope": scope,
+        "check_domains": domains,
+        "scope_note": _scope_note(domains),
+    }
+
+
+def _scope_note(domains: List[str]) -> str:
+    """专项检查的范围声明。全量检查时不产生限制说明。"""
+    if not domains:
+        return ""
+    from src import plugins as _plugins
+    try:
+        names = [p.name for p in _plugins.resolve_domains(domains)]
+        keys = _plugins.known_question_keys(domains)
+    except Exception:
+        names, keys = list(domains), ()
+    return ("本次为专项检查，范围为：" + "、".join(names)
+            + f"（共 {len(keys)} 项检查点）。结论仅对该范围有效，"
+              "未纳入范围的领域未作检查，不构成对其有效性的结论。")
 
 
 def specialist_file_analysis(state: ComplianceCheckState) -> Dict[str, Any]:
@@ -406,6 +429,8 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
         "scope_note": state.get("scope_note") or "",
         "check_domains": state.get("check_domains") or [],
         "scope": state.get("scope"),
+        # 检查覆盖面：报告"一、检查概况"要披露查了哪些域、依据哪些文件
+        "check_coverage": _check_coverage(state.get("check_domains") or None),
         "findings_count": state.get("findings_count", 0),
         "defect_table": state.get("defect_table", []),
         "defect_summary": summary,
@@ -431,7 +456,13 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
     logger.info("S7 专项检查报告完成，政策雷达匹配 %d 条", len(policy_alerts))
     return {"policy_alerts": policy_alerts, "specialist_report": report_md,
             "management_response": mgmt_response, "remediation_tracker": tracker,
-            "effectiveness_rating": rating}
+            "effectiveness_rating": rating,
+            # 结论依据必须随图结果一起出，否则最终信封里充分性为 null，
+            # 质量评分会因读不到覆盖率判 0 分，报告也失去"结论仅对范围有效"声明
+            "input_sufficiency": sufficiency,
+            "scope_note": state.get("scope_note") or "",
+            "check_domains": state.get("check_domains") or [],
+            "effectiveness_basis": rating_basis}
 
 
 # ----------------------------------------------------------------------------
@@ -641,7 +672,10 @@ def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any
         wf.add_edge("specialist_remediate", "llm_rectification")
         wf.add_edge("llm_rectification", "specialist_verify")
         wf.add_edge("specialist_verify", "specialist_report")
-        wf.add_edge("specialist_build_system", "specialist_report")
+        # S8 建制度后仍须走整改主线：
+        # 此前 build_system 直接接 report，导致"无现成内控"的被检查方
+        # 拿到缺陷清单却拿不到任何整改建议与验证计划 —— 缺陷无人认领。
+        wf.add_edge("specialist_build_system", "specialist_remediate")
 
         # S7 report → llm_followup → END
         wf.add_edge("specialist_report", "llm_followup")
@@ -659,7 +693,8 @@ def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any
         )
         wf.add_edge("specialist_remediate", "specialist_verify")
         wf.add_edge("specialist_verify", "specialist_report")
-        wf.add_edge("specialist_build_system", "specialist_report")
+        # 同上：建完制度继续出整改建议与验证计划
+        wf.add_edge("specialist_build_system", "specialist_remediate")
         wf.add_edge("specialist_report", END)
 
     if hitl:
@@ -730,26 +765,32 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "policy_alerts": state.get("policy_alerts") or [],
         "effectiveness_rating": state.get("effectiveness_rating", ""),
         "effectiveness_basis": state.get("effectiveness_basis", ""),
+        "input_sufficiency": state.get("input_sufficiency"),
+        "scope_note": state.get("scope_note") or "",
+        "check_domains": state.get("check_domains") or [],
+        # S8 建制度成果必须进信封：此前只在 docs 里渲染，调用方读不到结构化制度
+        "ic_system_doc": state.get("ic_system_doc") or [],
         "findings_count": state.get("findings_count", 0),
         "defect_summary": state.get("defect_summary") or {},
         "questionnaire_coverage": _questionnaire_coverage(state),
         # 证据清单：供 Critic 校验"缺陷是否挂在真实证据上"
         "evidence_registry": _evidence_registry(state),
         # 检查覆盖面：生效的检查域插件与所依据的权威文件
-        "check_coverage": _check_coverage(),
+        "check_coverage": _check_coverage(state.get("check_domains") or None),
     }
 
 
-def _check_coverage() -> Dict[str, Any]:
+def _check_coverage(domains: Optional[List[str]] = None) -> Dict[str, Any]:
     """本次检查实际覆盖的检查域（插件）与权威依据。
 
     只披露覆盖面而不声称"已按18项应用指引全面检查"——覆盖面由实际生效的规则决定。
+    专项检查时依据清单须按范围内检查域收敛，否则属于夸大。
     """
     try:
         from src import plugins as _plugins
         return {
             "plugin_stats": _plugins.coverage_stats(),
-            "standards_covered": _plugins.standards_covered(),
+            "standards_covered": _plugins.standards_covered(domains or None),
         }
     except Exception:
         return {}

@@ -73,9 +73,12 @@ class TestSpecialistWorkflow(unittest.TestCase):
         self.assertIn("defect_table", out["docs"])
         self.assertIn("report", out["docs"])
         self.assertIn("policy", out["docs"])
-        # 从零建制度路径不含整改/验证（无既有体系可改）
-        self.assertNotIn("remediation", out["docs"])
-        self.assertNotIn("verification", out["docs"])
+        # 从零建制度路径同样必须出整改与验证：
+        # 缺陷是本次查出来的事实，建制度只是整改措施之一，
+        # 此前该路径直接跳到报告，缺陷无人认领、无责任人、无时限。
+        self.assertIn("remediation", out["docs"])
+        self.assertIn("verification", out["docs"])
+        self.assertGreater(out["summary"]["verification_total"], 0)
 
     def test_02_existing_runs_remediation_and_verification(self):
         out = run_specialist_graph(EXIST_CASE, hitl=False)

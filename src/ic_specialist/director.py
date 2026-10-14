@@ -599,10 +599,27 @@ DEFECT_SPECIFIC_REMEDIATION: Dict[str, tuple] = {
 }
 
 
+# 整改时限上限（天）。等级越高越紧迫：重大不得晚于重要，重要不得晚于一般。
+# 此前是「重大 = 领域工期 - 10 天」，而领域工期本身差异大，
+# 结果出现重大缺陷 35 天、重要缺陷 15 天的倒置——重大缺陷反被排到最后整改。
+SEVERITY_DEADLINE_CAP = {"重大缺陷": 30, "重要缺陷": 45, "一般缺陷": 60}
+_SEVERITY_ORDER = ("重大缺陷", "重要缺陷", "一般缺陷")
+
+
+def _remediation_days(defect: Dict[str, Any], area_days: int) -> int:
+    """单项整改天数 = min(领域必要工期, 等级上限)。"""
+    cap = SEVERITY_DEADLINE_CAP.get(defect.get("severity", ""), 60)
+    try:
+        area_days = int(area_days)
+    except (TypeError, ValueError):
+        area_days = 30
+    return max(7, min(area_days, cap))
+
+
 def build_remediation(defects: List[Dict[str, Any]], case: Dict[str, Any]) -> List[Dict[str, Any]]:
     as_of = _as_of(case)
-    measures = []
-    for i, d in enumerate(defects, 1):
+    draft: List[Dict[str, Any]] = []
+    for d in defects:
         area = d.get("area", "通用")
         # 整改文案优先级：插件规则自带 > 缺陷级专属 > 领域通用
         template = (_plugins.remediation_for(d.get("key", ""), area)
@@ -615,18 +632,38 @@ def build_remediation(defects: List[Dict[str, Any]], case: Dict[str, Any]) -> Li
             responsible = "对应业务负责人"
             days = 30
             objective = "消除该项缺陷"
-        # 重大缺陷缩短时限
-        if d["severity"] == "重大缺陷":
-            days = max(15, days - 10)
-        deadline = (as_of + timedelta(days=days)).strftime("%Y-%m-%d")
+        draft.append({
+            "defect": d, "measure": measure, "responsible": responsible,
+            "objective": objective,
+            "days": _remediation_days(d, days),
+            "area_days": days,
+        })
+
+    # 单调性收口：低等级缺陷的时限不得早于高等级缺陷，
+    # 否则整改台账会出现「先改小问题、后改大问题」的排序。
+    floor = 0
+    for sev in _SEVERITY_ORDER:
+        bucket = [x for x in draft if x["defect"].get("severity") == sev]
+        if not bucket:
+            continue
+        for x in bucket:
+            x["days"] = max(x["days"], floor)
+        floor = max(x["days"] for x in bucket)
+
+    measures = []
+    for i, x in enumerate(draft, 1):
+        d = x["defect"]
         measures.append({
             "id": f"M{i:02d}",
             "defect_ref": d["description"],
             "severity": d["severity"],
-            "measure": measure,
-            "responsible": responsible,
-            "deadline": deadline,
-            "control_objective": objective,
+            "measure": x["measure"],
+            "responsible": x["responsible"],
+            "deadline": (as_of + timedelta(days=x["days"])).strftime("%Y-%m-%d"),
+            "remediation_days": x["days"],
+            "deadline_rule": (f"等级上限 {SEVERITY_DEADLINE_CAP.get(d['severity'], 60)} 天"
+                              f" / 领域工期 {x['area_days']} 天，取较小值"),
+            "control_objective": x["objective"],
             "basis": d.get("basis", "企业内部控制基本规范"),
         })
     return measures
