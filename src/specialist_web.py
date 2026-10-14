@@ -531,6 +531,28 @@ def api_delete_case(case_id):
     return jsonify({"error": "案例不存在"}), 404
 
 
+@app.route("/api/cases/compare")
+def api_compare_cases():
+    """两期检查对比（整改跟踪）。
+
+    ?a=<上期case_id>&b=<本期case_id>，返回对比结果与《整改跟踪对比表》。
+    """
+    from src.persistence.compare import compare_results, render_compare_markdown
+    a, b = request.args.get("a"), request.args.get("b")
+    if not a or not b:
+        return jsonify({"error": "须提供 a（上期）与 b（本期）两个 case_id"}), 400
+    prev, curr = _store.get_case(a), _store.get_case(b)
+    if not prev or not curr:
+        return jsonify({"error": "案例不存在"}), 404
+    rp, rc = prev.get("result") or {}, curr.get("result") or {}
+    cmp_ = compare_results(rp, rc,
+                           prev_label=(prev.get("created_at") or "上期")[:10],
+                           curr_label=(curr.get("created_at") or "本期")[:10])
+    return jsonify({"compare": cmp_, "markdown": render_compare_markdown(cmp_),
+                    "prev_company": prev.get("company"),
+                    "curr_company": curr.get("company")})
+
+
 # ---------------------------------------------------------------------------
 # 报告导出 API
 # ---------------------------------------------------------------------------
