@@ -148,7 +148,7 @@ python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 328 passed, 1 skipped, 349 subtests
+python -m pytest tests -q              # 330 passed, 1 skipped, 349 subtests
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 ```
 
