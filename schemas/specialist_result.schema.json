@@ -178,6 +178,13 @@
       "type": "object",
       "description": "产出质量评分（覆盖面/依据可回溯/证据链/定级口径/报告完整性），用于交付前自检"
     },
+    "dashboard": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "内控量化看板摘要：健全度分（越高越好）与风险指数（越高越差）"
+    },
     "ic_system_doc": {
       "type": [
         "object",

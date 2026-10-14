@@ -118,7 +118,7 @@ class TestDeliveryPackage(unittest.TestCase):
             names = set(os.listdir(tmp))
             for must in ("README.md", "00_检查方案.md", "04_缺陷认定表.md",
                          "07_专项检查报告.md", "12_产出质量评分.md",
-                         "13_证据清单.md", "result.json"):
+                         "13_内控量化看板.md", "14_证据清单.md", "result.json"):
                 self.assertIn(must, names, f"交付包缺少 {must}")
             self.assertGreater(info["files"], 5)
             self.assertIn(info["verdict"], ("可交付", "需补充后交付", "不可交付"))

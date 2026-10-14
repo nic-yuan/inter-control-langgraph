@@ -195,6 +195,9 @@ class ComplianceCheckState(TypedDict):
     check_domains: Optional[List[str]]       # 本次专项检查的业务域（插件 id），空=全部
     input_sufficiency: Optional[Dict[str, Any]]  # 输入充分性（结论可信度的前置条件）
     scope_note: Optional[str]                # 专项检查范围声明
+    # 量化看板：健全度分/风险指数摘要 + 渲染后的 Markdown
+    dashboard: Optional[Dict[str, Any]]
+    dashboard_md: Optional[str]
     check_coverage: Optional[Dict[str, Any]]     # 检查覆盖面披露（生效插件 + 依据）
     questionnaire_coverage: Optional[Dict[str, Any]]  # 问卷覆盖率披露（识别项/未识别项）
 

@@ -468,6 +468,28 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
     }
     if state.get("ic_system_doc"):
         result["ic_system_doc"] = state["ic_system_doc"]
+    # 量化看板：健全度 / 风险指数 / 重大缺陷处置建议（W2 建好但一直没接上）。
+    # 必须在报告渲染前算好，否则报告里看不到看板章节。
+    dash_md, dash_summary = "", None
+    try:
+        from src.metrics.dashboard import (build_dashboard,
+                                           render_dashboard_markdown)
+        dash = build_dashboard({**state,
+                                "input_sufficiency": sufficiency,
+                                "defect_table": state.get("defect_table") or [],
+                                "remediation_measures": state.get("remediation_measures") or [],
+                                "verification": state.get("verification") or {},
+                                "check_coverage": _check_coverage(state.get("check_domains") or None)})
+        dash_md = render_dashboard_markdown(dash)
+        result["dashboard"] = {
+            "health_score": (dash["health"] or {}).get("overall_score"),
+            "health_level": (dash["health"] or {}).get("risk_level"),
+            "risk_score": ((dash["risk"] or {}).get("composite_index") or {}).get("value"),
+            "risk_level": ((dash["risk"] or {}).get("composite_index") or {}).get("level"),
+        }
+        dash_summary = result["dashboard"]
+    except Exception as e:      # 看板失败不得拖垮主流程
+        logger.warning("量化看板生成失败：%s", e)
     report_md = render_report_markdown(result)
     # 构建管理层回复函 + 整改跟踪台账
     defects = state.get("defect_table", [])
@@ -479,6 +501,7 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
     return {"policy_alerts": policy_alerts, "specialist_report": report_md,
             "management_response": mgmt_response, "remediation_tracker": tracker,
             "effectiveness_rating": rating,
+            "dashboard_md": dash_md, "dashboard": dash_summary,
             # 结论依据必须随图结果一起出，否则最终信封里充分性为 null，
             # 质量评分会因读不到覆盖率判 0 分，报告也失去"结论仅对范围有效"声明
             "input_sufficiency": sufficiency,
@@ -756,6 +779,11 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
 
     # 产出质量评分随交付包一起出：让使用者看到"这份报告能信到什么程度"，
     # 而不是拿到一份看不出可信边界的成品。评分是确定性的，不调 LLM。
+    dash_md = state.get("dashboard_md") or ""
+    if dash_md:
+        docs["dashboard"] = dash_md
+    state_summary = state.get("dashboard") or None
+
     quality = quality_assess({
         "input_sufficiency": state.get("input_sufficiency"),
         "defect_table": state.get("defect_table") or [],
@@ -816,6 +844,7 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         # 检查覆盖面：生效的检查域插件与所依据的权威文件
         "check_coverage": _check_coverage(state.get("check_domains") or None),
         "quality": quality,
+        "dashboard": state_summary,
     }
 
 

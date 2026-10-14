@@ -49,6 +49,7 @@ DOC_ORDER = [
     ("10_政策雷达提示", "policy"),
     ("11_内控制度", "ic_system"),
     ("12_产出质量评分", "quality"),
+    ("13_内控量化看板", "dashboard"),
 ]
 
 
@@ -64,7 +65,7 @@ def _docs(result: Dict[str, Any]) -> Dict[str, str]:
         "report": result.get("docs", {}).get("report") or T.render_report_markdown(result),
     }
     d = result.get("docs") or {}
-    for k in ("mgmt_response", "tracker", "policy", "ic_system", "quality"):
+    for k in ("mgmt_response", "tracker", "policy", "ic_system", "quality", "dashboard"):
         if d.get(k):
             docs[k] = d[k]
     return docs
@@ -94,9 +95,9 @@ def build_package(case: Dict[str, Any], out_dir: str) -> Dict[str, Any]:
     for e in reg:
         ev_lines.append(f"| {e.get('evidence_id','')} | {e.get('source_type','')} "
                         f"| {str(e.get('content',''))[:60]} | {'是' if e.get('confirmed') else '否'} |")
-    with open(os.path.join(out_dir, "13_证据清单.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out_dir, "14_证据清单.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(ev_lines) + "\n")
-    index.append("- 13_证据清单.md")
+    index.append("- 14_证据清单.md")
 
     summary = result.get("summary") or {}
     idx = index + [
