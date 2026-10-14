@@ -49,6 +49,7 @@ RUN_META_FILE = os.environ.get("HITL_RUN_META", os.path.join(_DATA_DIR, "hitl_ru
 from src.state import ComplianceCheckState
 from src.ic_specialist.director import (
     build_scope,
+    resolve_scope,
     assess_controls,
     build_rcm,
     build_walkthrough,
@@ -228,6 +229,8 @@ def _get_llm_process_interview():
 def specialist_scope(state: ComplianceCheckState) -> Dict[str, Any]:
     """S0 立项与范围 + S1 了解与资料"""
     case = _state_to_case(state)
+    # 与确定性引擎共用同一套范围解析，避免两条链路对"查了什么"给出不同答案
+    case = resolve_scope(case)
     scope = build_scope(case)
     # 检查域与范围说明在 S0 就落 state：后续 S2 求值、S7 结论、最终信封都要读，
     # 此前只在 S7 局部变量里算，导致最终产出里 check_domains/scope_note 丢失。
@@ -237,12 +240,17 @@ def specialist_scope(state: ComplianceCheckState) -> Dict[str, Any]:
         "company": scope.get("company"),
         "scope": scope,
         "check_domains": domains,
-        "scope_note": _scope_note(domains),
+        "domain_source": case.get("domain_source") or ("declared" if domains else "full"),
+        "scope_note": _scope_note(domains, case.get("domain_source")),
     }
 
 
-def _scope_note(domains: List[str]) -> str:
-    """专项检查的范围声明。全量检查时不产生限制说明。"""
+def _scope_note(domains: List[str], source: str = "declared") -> str:
+    """专项检查的范围声明。全量检查时不产生限制说明。
+
+    `source="inferred"` 表示范围不是使用者声明的，而是由作答反推的 ——
+    必须写明，否则读者会以为这是经确认的检查范围。
+    """
     if not domains:
         return ""
     from src import plugins as _plugins
@@ -251,9 +259,14 @@ def _scope_note(domains: List[str]) -> str:
         keys = _plugins.known_question_keys(domains)
     except Exception:
         names, keys = list(domains), ()
-    return ("本次为专项检查，范围为：" + "、".join(names)
+    head = ("本次检查范围**未按使用者声明确定**，而是由本次实际作答反推得出："
+            if source == "inferred" else "本次为专项检查，范围为：")
+    note = (head + "、".join(names)
             + f"（共 {len(keys)} 项检查点）。结论仅对该范围有效，"
               "未纳入范围的领域未作检查，不构成对其有效性的结论。")
+    if source == "inferred":
+        note += "**该范围须由检查负责人确认后方可据此出具正式报告。**"
+    return note
 
 
 def specialist_file_analysis(state: ComplianceCheckState) -> Dict[str, Any]:
@@ -834,6 +847,7 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "input_sufficiency": state.get("input_sufficiency"),
         "scope_note": state.get("scope_note") or "",
         "check_domains": state.get("check_domains") or [],
+        "domain_source": state.get("domain_source") or "",
         # S8 建制度成果必须进信封：此前只在 docs 里渲染，调用方读不到结构化制度
         "ic_system_doc": state.get("ic_system_doc") or [],
         "findings_count": state.get("findings_count", 0),

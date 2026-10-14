@@ -79,7 +79,10 @@ class TestDashboard(unittest.TestCase):
         self.assertEqual(d["dispositions"], [])
 
     def test_07_专项检查按范围内检查点计算(self):
-        full = run_specialist_graph({**BASE, "check_domains": [],
+        from src import plugins as _plugins
+        # 全量检查须显式声明全部域：留空会按作答反推范围（W13），拿不到全量分母
+        full = run_specialist_graph({**BASE,
+                                     "check_domains": list(_plugins.domain_ids()),
                                      "questionnaire": {"segregation_of_duties": "否"}})
         scoped = run_specialist_graph({**BASE, "check_domains": ["core_controls"],
                                        "questionnaire": {"segregation_of_duties": "否"}})
@@ -88,6 +91,20 @@ class TestDashboard(unittest.TestCase):
         self.assertEqual(scoped_n, 12, "core_controls 域应含 12 个检查点")
         self.assertGreater(df["scope_checkpoints"], scoped_n,
                            "全量检查的检查点数应多于单域专项")
+
+    def test_07b_未声明域时按作答反推范围(self):
+        """留空即全量会导致覆盖率被稀释到永远无法下结论 —— 改为按作答反推。"""
+        r = run_specialist_graph({**BASE, "check_domains": [],
+                                  "questionnaire": {"seal_management": "无",
+                                                    "contract_legal_review": "否"}})
+        self.assertEqual(r["domain_source"], "inferred")
+        self.assertEqual(r["check_domains"], ["contract"])
+        self.assertIn("由本次实际作答反推", r["scope_note"])
+        # 声明了域的一律以声明为准
+        r2 = run_specialist_graph({**BASE, "check_domains": ["guarantee"],
+                                   "questionnaire": {"seal_management": "无"}})
+        self.assertEqual(r2["domain_source"], "declared")
+        self.assertEqual(r2["check_domains"], ["guarantee"])
 
     def test_08_看板进报告且章节编号连续(self):
         r = _run(segregation_of_duties="否", vat_registration="未注册",

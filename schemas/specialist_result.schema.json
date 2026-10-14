@@ -158,6 +158,11 @@
         "type": "string"
       }
     },
+    "domain_source": {
+      "type": "string",
+      "description": "检查范围的来源：declared=使用者声明 / inferred=由作答反推（须人工确认）/ full=全量",
+      "enum": ["declared", "inferred", "full", ""]
+    },
     "rcm": {
       "type": "array",
       "description": "风险控制矩阵（S3 工作底稿）"

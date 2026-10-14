@@ -967,7 +967,35 @@ def _as_of(case: Dict[str, Any]) -> datetime:
 # 总入口
 # ----------------------------------------------------------------------------
 
+def resolve_scope(case: Dict[str, Any]) -> Dict[str, Any]:
+    """未声明检查域时，按"填了哪些域的题就对哪些域负责"收敛范围。
+
+    不声明域 = 全量检查，分母是全部生效检查点（当前 90+ 项）。真实使用者
+    一次填十几道题，覆盖率必然远低于结论门槛，结果恒为"无法评定"——
+    工具能跑但永远给不出结论，等于不可用。
+
+    故按本次实际作答反推范围（与预填模板的域推断同一套逻辑），并标记
+    `domain_source="inferred"`，在报告中声明该范围系由作答反推、须人工确认。
+    明确声明了域的，一律以声明为准（`declared`），不做推断。
+    """
+    if case.get("check_domains"):
+        case = dict(case)
+        case["domain_source"] = "declared"
+        return case
+    q = case.get("questionnaire") or {}
+    if not isinstance(q, dict) or not q:
+        return case
+    inferred = _plugins.infer_domains(q.keys())
+    if not inferred:
+        return case
+    case = dict(case)
+    case["check_domains"] = inferred
+    case["domain_source"] = "inferred"
+    return case
+
+
 def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
+    case = resolve_scope(case)
     scope = build_scope(case)
     findings = assess_controls(case)
     rcm = build_rcm(findings, case)
@@ -991,10 +1019,16 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
     scoped = _plugins.resolve_domains(case.get("check_domains"))
     scope_note = ""
     if scoped:
-        scope_note = ("本次为专项检查，范围为："
-                      + "、".join(p.name for p in scoped)
-                      + f"（共 {len(scoped_keys)} 项检查点）。结论仅对该范围有效，"
-                        "未纳入范围的领域未作检查，不构成对其有效性的结论。")
+        if case.get("domain_source") == "inferred":
+            scope_note = ("本次检查范围**未按使用者声明确定**，而是由本次实际作答"
+                          "反推得出：")
+        else:
+            scope_note = "本次为专项检查，范围为："
+        scope_note += ("、".join(p.name for p in scoped)
+                       + f"（共 {len(scoped_keys)} 项检查点）。结论仅对该范围有效，"
+                         "未纳入范围的领域未作检查，不构成对其有效性的结论。")
+        if case.get("domain_source") == "inferred":
+            scope_note += "**该范围须由检查负责人确认后方可据此出具正式报告。**"
 
     rating, rating_basis = decide_effectiveness(summary, sufficiency, scope_note)
     result = {
@@ -1013,6 +1047,8 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         },
         "check_domains": ([p.id for p in scoped] if scoped
                           else list(_plugins.domain_ids())),
+        # declared=使用者明确声明；inferred=由作答反推（须人工确认）
+        "domain_source": case.get("domain_source") or ("declared" if scoped else "full"),
         "scope_note": scope_note,
         # 检查覆盖面披露：本次实际生效的检查域与所依据的权威文件
         "check_coverage": {

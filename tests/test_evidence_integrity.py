@@ -22,6 +22,7 @@ from src.ic_specialist.director import (
     assess_controls, grade_findings, unrecognized_question_keys, QUESTIONNAIRE_KEYS,
     run_specialist_check,
 )
+from src import plugins as _plugins
 from src.ic_specialist.templates import render_defect_table_markdown, render_report_markdown
 from src.graph.specialist_workflow import run_specialist_graph
 
@@ -273,9 +274,23 @@ class TestQuestionnaireCoverageDisclosed(unittest.TestCase):
 
     def test_coverage_in_result(self):
         case = _case(segregation_of_duties="否", authorization_matrix="无")
-        cov = run_specialist_check(case)["questionnaire_coverage"]
+        r = run_specialist_check(case)
+        cov = r["questionnaire_coverage"]
         self.assertEqual(cov["unrecognized_keys"], ["authorization_matrix"])
-        self.assertEqual(cov["known_key_count"], len(QUESTIONNAIRE_KEYS))
+        # 未声明检查域时按作答反推范围，分母是**范围内**检查点数而非全部 90+ 项
+        # （否则任何聚焦式检查的覆盖率都被稀释到无法下结论）
+        self.assertEqual(r["domain_source"], "inferred")
+        self.assertEqual(cov["known_key_count"],
+                         len(_plugins.known_question_keys(r["check_domains"])))
+        self.assertLess(cov["known_key_count"], len(QUESTIONNAIRE_KEYS))
+
+    def test_coverage_declared_domain_uses_declared_scope(self):
+        """明确声明了域的一律以声明为准，不做推断。"""
+        case = _case(segregation_of_duties="否")
+        case["check_domains"] = ["contract"]
+        r = run_specialist_check(case)
+        self.assertEqual(r["domain_source"], "declared")
+        self.assertEqual(r["check_domains"], ["contract"])
 
     def test_coverage_in_graph_result(self):
         out = run_specialist_graph(

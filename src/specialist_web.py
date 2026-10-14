@@ -970,7 +970,8 @@ const STEPS=[["S0","立项与范围"],["S1","了解与资料"],["S2","风险识�
 const DOCS=[["scope","检查方案"],["rcm","风险控制矩阵"],["walkthrough","穿行测试"],["sampling","抽样记录"],
   ["defect_table","缺陷认定表"],["remediation","整改建议书"],["verification","验证报告"],
   ["report","检查报告"],["mgmt_response","管理层回复"],["tracker","整改台账"],
-  ["ic_system","内控制度"],["policy","政策雷达"]];
+  ["ic_system","内控制度"],["policy","政策雷达"],
+  ["dashboard","量化看板"],["quality","质量评分"]];
 let _current="scope",_uploadedFiles=[],_currentCaseId=null;
 
 // 加载状态
