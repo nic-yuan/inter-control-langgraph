@@ -14,7 +14,7 @@ src/
 ├── state/__init__.py            # ComplianceCheckState（S0–S8 字段）
 ├── plugins/                     # 检查域插件（W4：新增检查域不改基座）
 │   ├── spec.py                  # 插件协议（Rule/Plugin）
-│   └── domains/                 # 13 个业务域规则包，共 72 条规则（69 条生效）
+│   └── domains/                 # 16 个业务域规则包，共 94 条规则（91 条生效）
 ├── knowledge/
 │   ├── regulations/             # 制度库 36 份（含 18 项应用指引官方原文）
 │   ├── defect_grading.py        # 缺陷分级引擎 + 依据回溯
@@ -148,7 +148,7 @@ python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 313 passed, 1 skipped, 310 subtests
+python -m pytest tests -q              # 328 passed, 1 skipped, 349 subtests
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 ```
 

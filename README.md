@@ -13,7 +13,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| 检查域插件化 | 13 个检查域插件、72 条检查规则（69 条生效），覆盖组织架构、人力薪酬、存货固资、合同、担保、研发、工程、财务报告、预算、外包、内部信息传递、通用控制（含 ITGC/反舞弊） |
+| 检查域插件化 | 16 个检查域插件、94 条检查规则（91 条生效），覆盖组织架构、人力薪酬、存货固资、合同、担保、研发、工程、财务报告、预算、外包、内部信息传递、销售与收款、资金与报销、税务管理、通用控制（含 ITGC/反舞弊） |
 | 权威依据 | 制度库 36 份：COSO 2013、《企业内部控制基本规范》、**全套 18 项应用指引官方原文**、《评价指引》、IIA 标准等 |
 | 缺陷认定 | 设计/运行 × 重大/重要/一般；定级口径显式披露（定量/定性），无量化依据时**绝不套用金额阈值** |
 | 依据可回溯 | 每条缺陷标注〔制度库原文可核验〕或〔制度库未收录，须核对原文〕，未收录的**不冒充已核验** |
@@ -68,7 +68,7 @@ python scripts/deliver.py compare --prev-id <id1> --curr-id <id2>
 ## 四、自检与测试
 
 ```bash
-python -m pytest tests -q              # 313 通过
+python -m pytest tests -q              # 328 通过
 python scripts/e2e_check.py            # 端到端 7 个场景不变式校验
 python scripts/quality_check.py        # 产出质量五维评分自检
 python tests/eval/baseline.py diff     # 与基线对比，确认无回归
@@ -96,7 +96,7 @@ src/
 └── specialist_web.py   Flask Web 界面
 scripts/                e2e_check / deliver / quality_check / import_yyzy
 schemas/                JSON Schema（全部 additionalProperties:false）
-tests/                  313 项测试 + 语料 + 基线
+tests/                  328 项测试 + 语料 + 基线
 ```
 
 ## 六、文档

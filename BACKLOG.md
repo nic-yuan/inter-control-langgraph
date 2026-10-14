@@ -1,78 +1,87 @@
-# 合规检查Agent - 待办清单 (BACKLOG)
+# 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
-> 记录剩余未完成的优化任务，按优先级排序。
-
----
-
-## ✅ 全部已完成
-
-### 核心 Agent 优化
-- [x] State 统一（合并 state.py + state/models.py）
-- [x] 代码结构重构（清理700+行死OOP代码）
-- [x] 4个Agent Prompts增强（Few-shot + CoT 推理链路）
-- [x] Orchestrator 节点增强（关键风险领域检测 + 策略选择 + 返回计算结果）
-- [x] Followup 整改跟踪闭环（rectification_tracking 字段）
-- [x] 容错和降级模块（fault_tolerant.py + @with_fault_tolerance 集成到所有Agent）
-- [x] **Evaluator-Optimizer（Review Agent）**
-      新增 review_agent.py，在 followup 后加 Review 循环。
-- [x] **Parallelization（并行风险评估）**
-      risk_agent.py 新增 parallel_risk_node，2个LLM并行评估后合并。
-- [x] **Routing 增强（check_strategy）**
-      按 check_strategy 参数路由 standard→单次评估 / comprehensive→并行评估。
-- [x] **SimulateCollector 升级**
-      注入 COSO 框架知识 + 风险信号设计指南。
-- [x] **业务知识库补充（"两库两规"）**
-      新增 RISK_CLAUSE_LIBRARY + INDUSTRY_REGULATION_LIBRARY。
-
-### 数据库 & State 对齐
-- [x] 数据库模型对齐新 State 字段（rectification_tracking / review_result / needs_revision / check_strategy / revision_count）
-- [x] 修复 needs_revision 字段类型不匹配（JSON → Boolean）
-
-### 工程化优化
-- [x] 结构化日志系统（logger.py，所有 Agent 已从 print 迁移到 logger）
-- [x] LLM 调用成本监控（CostCallbackHandler + 工作流输出成本摘要）
-- [x] 提取配置参数（config.py，MAX_LLM_RETRIES / MAX_REVIEW_REVISIONS / 风险模式等）
-- [x] 统一格式化函数（formatters.py，消除3个Agent中的重复代码）
-- [x] 修复 interview_records 初始化类型不一致（Dict → List）
-- [x] 修复环境变量污染问题（DeepSeek 不再覆盖 OPENAI_API_KEY）
-- [x] 审批流程标注（approval.py 标记为"待集成到 LangGraph"）
+> 只记**还没做**的。已完成的在 `ACCEPTANCE.md` 与 git 历史里。
+> 最后更新：2026-10-14（W13 后）
 
 ---
 
-## 📋 剩余待办
+## P0 —— 影响结论正确性（上线前必须做）
 
-### P2 - 低优先级（可以选择性做）
+- [ ] **用真实 LLM API 跑通润色与访谈分析路径**
+      目前 `llm_rectification_node`、清单生成增强、访谈分析只做过
+      mock 与「全部抛异常」降级验证，从未用真实模型跑通。
+      风险：prompt 里可能仍在诱导模型输出定级字段（此前因此删掉
+      `_severity_to_loss`），不实测无法确认已彻底堵住。
+      验收：接真实 key 跑三个场景，确认出口 Schema 校验通过、
+      报告里不出现模型自行给出的金额与等级。
 
-- [ ] **Agent 质量评估体系**
-      缺少衡量 Agent 质量的机制：
-      - checklist 覆盖度评分
-      - risk assessment 准确性
-      - 报告质量评分
-      需要一套自动化评估脚本
+- [ ] **自由文本语义归一化的召回率需要更大规模语料验证**
+      W12 把实测漏判率从 50% 降到 0（8/8），但样本只有 8 条。
+      需要 50+ 条真实问卷回答做召回/精度回归，防止新语料上复发。
 
-- [ ] **边界情况处理**
-      - 未知/不支持的 business_type
-      - 空数据（空清单、空回答）
-      - LLM 彻底不合作时的兜底
-      目前不够 robust
+## P1 —— 影响专业深度与可用性
 
-- [ ] **审批流程集成到 LangGraph**
-      src/workflow/approval.py（A-B-C三级审批）独立存在，
-      尚未接入 LangGraph 工作流。需要决定是否整合。
+- [ ] **规则密度扩充**：当前 16 域 94 条规则，单域 4–8 条。
+      实务上一次销售专项通常要 20–30 个检查点。
+      优先补：销售与收款（8→15）、资金活动（7→15）、资产管理（8→15）、
+      人力资源（5→12）、财务报告（6→12）。
 
-- [ ] **单元测试覆盖**
-      为每个 Agent 写单元测试（Mock LLM）
-      已有 test_optimization.py 覆盖基础功能
+- [ ] **行业层扩充与结构化**
+      现有 4 套（金融/物流/制造/零售），靠关键词路由。
+      缺：医疗、建筑与房地产、互联网/软件、政府与事业单位、能源。
+      且应为结构化风险画像（行业特有风险清单 + 对应检查点），
+      而不是一段文字描述。
+
+- [ ] **政策雷达核实状态与时效**
+      条目为静态库，标注「未独立核实」但无"最后核实时间/核实人"字段，
+      也无自动更新机制。使用者无法判断条目有多旧。
+      建议：加 `verified_at` / `verified_by` / `source_url` 字段，
+      超 90 天的条目在报告中加粗提示。
+
+- [ ] **制度库补齐**
+      现有 36 份。缺：上市公司内控指引（证监会）、《企业内部控制审计指引》
+      实务指引、SOX 302/404 与 PCAOB AS 2201 原文（目前只在描述里提到，
+      制度库无原文）、《保险公司内部控制准则》等行业专项。
+      **只收录能取得原文的，取不到的一律只做索引条目并标注未收录。**
+
+## P2 —— 工程与产品化
+
+- [ ] **多用户与权限**：当前单机单人使用，案例库无用户隔离。
+      要做成事务所在内部多人共用，需要账号体系与案例可见性控制。
+
+- [ ] **案例库容量与清理**：`/api/cases` 返回上限 50 条，无分页与归档。
+
+- [ ] **并发与性能**：单次检查约 0.2–20s（取决于是否接 LLM）。
+      未做并发压测；LangGraph 的 SqliteSaver 在多进程下需验证。
+
+- [ ] **导出格式**：Word / HTML 已支持，缺 PDF 与 Excel（缺陷台账、
+      整改跟踪表用 Excel 更实用）。
+
+- [ ] **交付包完整性自检**：`deliver.py package` 目前不校验文件是否齐全
+      （依赖测试保证），建议包内自带 manifest 与校验和。
+
+## P3 —— 已知不做（有意为之，勿重复提）
+
+- 不出具审计意见或鉴证结论 —— 缺陷分级是企业自评口径。
+- 不替代抽样、盘点、函证等现场程序 —— 报告与 Critic 闸门中显式披露。
+- 不提供税务筹划与法律定性意见 —— 税务域只检查"内控是否存在"。
+- 不自动执行审批、签发、账务调整 —— 所有处置建议均标须人工审批。
 
 ---
 
-## Phase 3: 部署 & 渠道集成
+## 已修复的历史问题（供回溯，勿重复修）
 
-- [ ] **GitHub 仓库创建 + 代码推送**
-- [ ] **平台云服务器拉取 + 部署**
-- [ ] **飞书应用配置 + 事件订阅**
-- [ ] **钉钉渠道恢复（Stream模式）**
-
----
-
-> 最后更新: 2026-05-18
+| 问题 | 修复版本 |
+|---|---|
+| 硬编码金额导致凭空定级 | P0 修复（`loss_source` 门控） |
+| LLM 输出等级→金额→等级的循环论证 | 同上（删 `_severity_to_loss`） |
+| 制度库未收录的依据被伪造 doc_id | 同上（`resolve_basis` 返回 None） |
+| 问卷项静默丢弃 | W2（覆盖率披露） |
+| 门1/门3 默认未强制、安全异常被吞 | W6 |
+| 零输入判"有效"（假阴性） | W7 |
+| 图与引擎结论不一致 | W7（统一 `decide_effectiveness`） |
+| 整改时限重大晚于重要（倒置） | W8 |
+| 工作底稿未进交付信封 | W8b |
+| 零输入显示"健全度 100 分/低风险" | W11（撤分移入 `build_dashboard`） |
+| 自由文本漏判 50% | W12（语义归一化） |
+| 全量分母致结论恒为"无法评定" | W13（按作答反推范围） |
