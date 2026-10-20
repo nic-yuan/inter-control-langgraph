@@ -1,0 +1,5 @@
+﻿account,name,balance
+1001-CASH-USD,Cash Operating USD,"1,250,000.00"
+1002-CASH-EUR,Cash Operating EUR,850000.00
+1003-CASH-CNY,Cash CNY,5200000.00
+1101-AR-TRADE,Accounts Receivable Trade,"2,100,000.00"

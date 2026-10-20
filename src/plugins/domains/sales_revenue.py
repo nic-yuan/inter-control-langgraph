@@ -59,6 +59,29 @@ _P_CUSTOMER_MASTER = (
     "防止虚构客户与截留货款",
 )
 
+# —— 激励 / 返利（并入自「Skill 03 - 激励估算」）——
+# 转化说明：原 Skill 教"怎么算激励金额"（业务作业），这里检查的是
+# "激励政策、计算、发放三个环节有没有控制"。返利与激励是销售舞弊高发区：
+# 政策口头化、计算无复核、发放与核算同一人，三者任一失守都可能是利益输送。
+_P_INCENTIVE_POLICY = (
+    "激励与返利政策书面化并经审批：明确对象、门槛、计算公式、上限与例外审批路径；"
+    "政策变更须重新审批并留档，禁止口头承诺",
+    "销售运营 / 财务部", 20,
+    "确保激励有据可依，杜绝口头承诺与随意调整",
+)
+_P_INCENTIVE_CALC = (
+    "激励计算双人复核：由政策口径外的独立岗位复核计算参数（业绩口径、期间、剔除项）"
+    "与计算结果，复核记录与计算表一并归档",
+    "财务部 / 销售运营", 30,
+    "防止计算错误或人为调整导致多付、少付",
+)
+_P_INCENTIVE_PAY = (
+    "激励发放与核算分离：计提、审批、支付由不同岗位执行；实际支付额与计提额差异"
+    "须说明原因并经审批，禁止账外或以个人账户支付",
+    "财务部", 30,
+    "防止发放环节成为账外资金与利益输送通道",
+)
+
 PLUGIN = Plugin(
     id="sales_revenue",
     name="销售与收款（应用指引第9号）",
@@ -145,6 +168,36 @@ PLUGIN = Plugin(
             signals={"absence_of_control": True, "is_key_control": True},
             loss_hint=150, basis_hint="应用指引第9号——销售业务",
             remediation=_P_CUSTOMER_MASTER, frequency="每次变更", responsible="销售运营",
+            standard_ref="应用指引第9号——销售业务",
+        ),
+        Rule(
+            key="incentive_policy_approval", area="销售管理",
+            question="激励与返利政策是否书面化、经审批，是否存在口头承诺？",
+            description="激励政策未书面化或未经审批，存在口头承诺与随意调整，费用失控且无追责依据",
+            coso_element="控制环境",
+            signals={"absence_of_control": True, "is_key_control": True},
+            loss_hint=120, basis_hint="应用指引第9号——销售业务",
+            remediation=_P_INCENTIVE_POLICY, frequency="每次制定/变更", responsible="销售运营/财务部",
+            standard_ref="应用指引第9号——销售业务",
+        ),
+        Rule(
+            key="incentive_calculation_review", area="销售管理",
+            question="激励金额计算是否由独立岗位复核（业绩口径、期间、剔除项）？",
+            description="激励计算无独立复核，业绩口径与参数可人为调整，存在多付或定向输送风险",
+            coso_element="控制活动",
+            signals={"absence_of_control": True, "is_key_control": True},
+            loss_hint=150, basis_hint="应用指引第9号——销售业务",
+            remediation=_P_INCENTIVE_CALC, frequency="每期结算", responsible="财务部/销售运营",
+            standard_ref="应用指引第9号——销售业务",
+        ),
+        Rule(
+            key="incentive_payment_segregation", area="销售管理",
+            question="激励的计提、审批、支付是否由不同岗位执行且无账外支付？",
+            description="激励发放与核算未分离或存在账外支付，可能形成账外资金与利益输送",
+            coso_element="控制活动",
+            signals={"absence_of_control": True, "major_violation": True},
+            loss_hint=200, basis_hint="应用指引第9号——销售业务",
+            remediation=_P_INCENTIVE_PAY, frequency="每次支付", responsible="财务部",
             standard_ref="应用指引第9号——销售业务",
         ),
     ),

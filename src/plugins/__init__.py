@@ -144,6 +144,21 @@ def infer_domains(question_keys: Iterable[str]) -> List[str]:
     return sorted(ids)
 
 
+def domain_of_key(key: str) -> str:
+    """规则 key 所属的检查域 id；找不到返回空字符串。
+
+    用途：外部证据（如对账差异）需要挂到"相关域的缺陷"上，而域的归属知识
+    只能在插件层——基座不得出现业务域名。
+    """
+    k = str(key or "").strip()
+    if not k:
+        return ""
+    for p in active_plugins():
+        if any(r.key == k for r in p.rules):
+            return p.id
+    return ""
+
+
 def known_question_keys(domain_ids: Optional[Iterable[str]] = None) -> Tuple[str, ...]:
     """能识别的问卷键。传入 domain_ids 时只返回该范围内的键。"""
     scoped = resolve_domains(domain_ids)

@@ -303,6 +303,27 @@
         "additionalProperties": false
       }
     },
+    "reconciliation": {
+      "type": "object",
+      "description": "总账/银行对账的确定性解析结果。差异只作为证据使用，不得据此新增缺陷或定级",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "linked_defect_count": {
+          "type": "integer",
+          "description": "已挂上对账证据的缺陷条数"
+        },
+        "note": {
+          "type": "string",
+          "description": "自动关联须人工确认的披露语"
+        }
+      },
+      "additionalProperties": false
+    },
     "check_coverage": {
       "type": "object",
       "description": "检查覆盖面披露：本次实际生效的检查域插件与所依据的权威文件。新增检查域由插件提供，报告须披露覆盖面，避免『只查了默认几项却当成全面检查』",

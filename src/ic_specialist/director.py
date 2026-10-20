@@ -19,6 +19,7 @@ from src.knowledge.defect_grading import (
 from src.knowledge import get_industry_layer, get_knowledge_for_business_type
 from src.policy_radar import match_policy_alerts
 from src import plugins as _plugins
+from src.evidence import recon as _recon
 
 
 # ----------------------------------------------------------------------------
@@ -40,11 +41,65 @@ from src import plugins as _plugins
 QUESTIONNAIRE_KEYS = tuple(_plugins.known_question_keys())
 
 
+# 对账资产类别 → 可引用的检查域（用于把对账差异自动挂到相关缺陷上）
+_RECON_DOMAIN_MAP = {
+    "cash": ("fund_management", "financial_reporting"),
+    "bank": ("fund_management", "financial_reporting"),
+    "inventory": ("assets",),
+    "ar": ("sales_revenue", "financial_reporting"),
+    "ap": ("contract", "financial_reporting"),
+    "fixed_asset": ("assets",),
+}
+
+
+def reconciliation_results(case: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """执行 case 中声明的对账任务（确定性，结果缓存在 case 上避免重复解析）。"""
+    if not isinstance(case, dict):
+        return []
+    cached = case.get("_recon_results")
+    if cached is None:
+        cached = _recon.run_all(case.get("reconciliations"))
+        case["_recon_results"] = cached
+    return cached or []
+
+
+def link_recon_evidence(defects: List[Dict[str, Any]],
+                        results: List[Dict[str, Any]]) -> int:
+    """把对账差异作为证据挂到相关域的缺陷上。返回实际挂载条数。
+
+    边界：只给**已认定**的缺陷补证据，绝不因为对账有差异就新增缺陷——
+    差异是"两套账不一致"的事实，不是"内控缺陷"的结论，两者不能划等号。
+    自动关联属于便利性推断，必须在结果中披露"须人工确认"。
+    """
+    if not defects or not results:
+        return 0
+    linked = 0
+    for r in results:
+        if not isinstance(r, dict) or not r.get("breaks"):
+            continue
+        domains = _RECON_DOMAIN_MAP.get(str(r.get("asset_class") or "").lower())
+        if not domains:
+            continue
+        ids = _recon.recon_evidence_ids([r])
+        for d in defects:
+            # 缺陷所属域：由插件注册表反查（key → domain），基座不认业务域名
+            dom = _plugins.domain_of_key(d.get("key"))
+            if dom in domains:
+                merged = list(dict.fromkeys(list(d.get("evidence_ids") or []) + ids))
+                d["evidence_ids"] = merged
+                d["evidence_auto_linked"] = True
+                linked += 1
+    return linked
+
+
 def build_evidence_registry(case: Dict[str, Any]) -> List[Dict[str, Any]]:
     """本次检查实际采集到的证据清单。
 
     安全层 Critic 的 `confirmed_evidence_ids` 用于校验"缺陷是否挂在真实证据上"。
     引擎必须自己交出证据清单，否则 Critic 无从判断，只能一律判无据定性。
+
+    证据来源在并入对账解析后变为四类：问卷回答 Q:、上传文档 DOC:、
+    访谈记录 INT:、**对账差异 RECON:**（来自被检查方账务数据，可复算）。
     """
     registry: List[Dict[str, Any]] = []
     q = case.get("questionnaire") or {}
@@ -70,6 +125,19 @@ def build_evidence_registry(case: Dict[str, Any]) -> List[Dict[str, Any]]:
             "content": str((r or {}).get("question", ""))[:80],
             "confirmed": True,
         })
+    for r in reconciliation_results(case):
+        if not isinstance(r, dict):
+            continue
+        tid = r.get("task_id", "RECON")
+        for i, b in enumerate(r.get("breaks") or [], 1):
+            registry.append({
+                "evidence_id": f"RECON:{tid}:{i}",
+                "source_type": "对账差异",
+                "content": (f"{b.get('account')} GL={b.get('gl_balance')} "
+                            f"SUB={b.get('sub_balance')} 差异={b.get('variance')} "
+                            f"({b.get('suspected_cause')})"),
+                "confirmed": True,
+            })
     return registry
 
 
@@ -1002,6 +1070,10 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
     walkthrough = build_walkthrough(findings, case)
     sampling = build_sampling(findings, case)
     defects = grade_findings(findings)
+    # 对账证据：解析被检查方的账务数据，作为可复算证据挂到相关域缺陷上。
+    # 注意顺序——只给已认定的缺陷补证据，绝不因对账有差异而新增缺陷。
+    recon_results = reconciliation_results(case)
+    recon_linked = link_recon_evidence(defects, recon_results)
     summary = summarize_defects(defects)
     measures = build_remediation(defects, case)
     verification = build_verification(measures, case)
@@ -1067,6 +1139,13 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
         "remediation_measures": measures,
         "verification": verification,
         "policy_alerts": policy_alerts,
+        "reconciliation": {
+            "results": recon_results,
+            "linked_defect_count": recon_linked,
+            # 自动关联是便利性推断，必须写明，不能让人以为引擎"认定"了因果
+            "note": ("对账差异由确定性解析得出，仅作为证据使用；与缺陷的关联为"
+                     "按资产类别自动匹配，须人工确认。对账有差异 ≠ 内控缺陷。"),
+        },
         "evidence_registry": build_evidence_registry(case),
     }
     if not case.get("has_existing_system", True):

@@ -104,7 +104,24 @@ def chat(
         temperature=temperature,
         max_tokens=max_tokens,
     )
-    return resp.choices[0].message.content or ""
+    # 【W17 实测修正】空内容必须当作失败，不能静默返回 ""。
+    # 真因（2026-10-14 真实模型实测发现）：deepseek-flash 默认开启思考，
+    # reasoning token **计入 max_tokens**；而 ARS 门 1 的消毒包裹
+    # （UNTRUSTED_DATA 边界声明）会让模型先花掉大量 token 解读这段声明，
+    # 实测 max_tokens=64/256 时 reasoning_tokens 打满、finish_reason=length、
+    # content 为空。原写法 `or ""` 把这种失败伪装成"模型说它是空的"，
+    # 调用方拿到空串当正常结果 —— 报告正文/JSON 变空却不报错，是最坏的一类失败。
+    # 抛 ValueError 后 chat_json / chat_text 的重试机制能兜住，
+    # 且错误会被回灌给模型（"上一次输出不合格…"），实测可促使其缩短思考。
+    choice = resp.choices[0]
+    content = (choice.message.content or "").strip()
+    if not content:
+        raise ValueError(
+            f"模型返回空内容（finish_reason={getattr(choice, 'finish_reason', '?')}）："
+            f"极可能是 reasoning token 耗尽了 max_tokens={max_tokens}，"
+            f"请提高 max_tokens 或降低模型思考强度后重试。"
+        )
+    return content
 
 
 def _sanitize_messages(
@@ -180,9 +197,15 @@ def chat_json(
 
     last_error = None
     last_schema_errors: List[str] = []
+    # 【W17 实测修正】重试时自适应加大额度。
+    # deepseek-flash 默认开启思考，reasoning token 计入 max_tokens；
+    # ARS 门 1 的消毒包裹还会让模型先花掉几百 token 解读边界声明。
+    # 实测 4096 能出结果，但 prompt 变长（如带制度库上下文）后可能被思考吃光，
+    # 表现为 finish_reason=length / content 为空。重试时翻倍，让截断能自愈。
+    budget = max_tokens
     for attempt in range(max_retries + 1):
         try:
-            text = chat(msgs, temperature=temperature, max_tokens=max_tokens, model=model,
+            text = chat(msgs, temperature=temperature, max_tokens=budget, model=model,
                         sanitize_user=sanitize_user, sanitize_tag=sanitize_tag)
             text = text.strip()
             if text.startswith("```"):
@@ -212,6 +235,7 @@ def chat_json(
             last_error = e
             logger.warning("chat_json 第 %d/%d 次解析失败: %s", attempt + 1, max_retries + 1, e)
             if attempt < max_retries:
+                budget = min(budget * 2, 32768)  # 额度不足是常见失败原因，重试时加大
                 # 把具体错误回灌给模型，比笼统的"格式有误"修复率高得多
                 hint = str(e)[:600]
                 if last_schema_errors:
@@ -276,10 +300,18 @@ DOC_ANALYSIS_SYSTEM = """你是一位资深的内部控制专家（CPA/CISA）�
 3. **风险信号**：文件中是否有任何值得关注的异常描述（如"一人包办"、"口头约定"、"事后补签"、"暂代"等）？
 4. **总体评估**：100 字以内概括该公司内控现状。
 
+**你不得做的事（违反即为不合格输出）：**
+- **不得给出严重程度判断**。不要输出"重大/重要/一般"，也不要用"严重""致命""重大风险"
+  这类词给缺口定级 —— 缺陷等级由检查引擎按证据规则判定，模型定级会造成
+  "模型说它重大 → 引擎按重大处理"的循环论证。
+- **不得给出金额**。不要估算、推断或写"可能损失约XX万元"，除非文件原文里有明确金额，
+  且此时必须把它放进 `evidence_quote` 原文引述。
+- **不得引用制度条文号**，除非文件原文中出现该条文的完整名称。
+
 请以 JSON 格式返回（不要带 markdown 代码块标记）：
 {
   "existing_controls": [{"area": "领域", "description": "具体措施", "coso_element": "COSO要素", "confidence": "高/中/低"}],
-  "control_gaps": [{"area": "领域", "description": "缺口描述", "coso_element": "COSO要素", "severity_hint": "重大/重要/一般"}],
+  "control_gaps": [{"area": "领域", "description": "缺口描述（只写事实，不写严重程度）", "coso_element": "COSO要素", "evidence_quote": "文件中的原文措辞，无则空字符串"}],
   "risk_signals": [{"signal": "具体信号", "related_area": "相关领域"}],
   "overall_assessment": "100字总结"
 }"""
@@ -394,12 +426,28 @@ INTERVIEW_ANALYSIS_SYSTEM = """你是一位资深的内控审计专家，正在�
    - area: 所属领域（如"资金管理""采购管理""税务合规"）
    - description: 缺陷的具体描述（用专业内控语言）
    - coso_element: 对应 COSO 要素
-   - signals: 缺陷信号对象，如 {"absence_of_control": true, "is_key_control": true, "management_override": true} 等
-   - loss_estimate: 可能损失金额（万元）。**仅当受访者明确说出金额时才填**，
-     并同时在 basis_hint 中附上原文措辞；原文未提金额则必须填 0，
-     严禁按缺陷类型估测金额（那会形成"先猜金额再按金额定级"的循环论证）。
-   - basis_hint: 对应的法规依据提示（如"应用指引第7号""资金活动指引"）
+   - signals: **只允许填 {"absence_of_control": true}**。
+     ⚠️ 严禁填写 is_key_control / major_violation / management_override ——
+     定级引擎见到 major_violation 或 management_override 直接判"重大"、
+     见到 is_key_control 直接判"重要"，模型填这些**等于模型在定缺陷等级**。
+     这是比 severity 字段更隐蔽的越权通道（不写"重大"两个字，照样把等级定死）。
+     如果回答确实反映出高管凌驾等情形，写进 description 的事实描述里，
+     由检查引擎按证据规则判定，不要替它下结论。
+   - basis_hint: 对应的法规依据提示（如"应用指引第7号"）。**仅当受访者原文提到
+     某部制度名称时才填**，否则填空字符串 —— 凭印象补一个条文号会变成伪造依据。
+   - severity / defect_level: **不要输出**。缺陷等级由检查引擎按证据规则判定，模型不参与定级。
 3. **总体评估**：80 字以内概括访谈反映的控制水平。
+
+**你不得做的事（违反即为不合格输出）：**
+- **不得给出严重程度判断**。不要写"重大缺陷""重大风险""严重问题"这类定级表述
+  —— 包括 overall_assessment 里也不行。缺陷等级由检查引擎按证据规则判定。
+- **不得给出金额**。不要估算、推断或写"可能损失约XX万元"，也不要输出
+  loss_estimate / loss_amount 之类的金额字段。**严禁按缺陷类型估测金额**
+  （那会形成"先猜金额再按金额定级"的循环论证）。金额权属于引擎，且必须来自
+  可核实的原始凭证；模型估出的金额会被当作定级依据，形成
+  "先猜金额 → 再按金额定级"的循环论证。受访者原文提到金额时，
+  放进 description 的原文引述即可。
+- **不得引用制度条文号**，除非受访者原文中出现该制度的完整名称。
 
 请以 JSON 格式返回（不要带 markdown 代码块标记）：
 {
@@ -407,14 +455,13 @@ INTERVIEW_ANALYSIS_SYSTEM = """你是一位资深的内控审计专家，正在�
   "findings": [
     {
       "area": "领域",
-      "description": "缺陷描述",
+      "description": "缺陷描述（只写事实，不写严重程度，不写金额）",
       "coso_element": "COSO要素",
       "signals": {"absence_of_control": true},
-      "loss_estimate": 100,
-      "basis_hint": "应用指引第X号"
+      "basis_hint": ""
     }
   ],
-  "overall_assessment": "80字总结"
+  "overall_assessment": "80字总结（不得出现重大/重要/一般等定级表述）"
 }"""
 
 
@@ -485,10 +532,11 @@ def extract_control_evidence(
                 "area": gap.get("area", "未分类"),
                 "description": gap["description"],
                 "coso_element": gap.get("coso_element", "控制活动"),
-                "signals": _severity_to_signals(gap.get("severity_hint", "重要")),
-                # 不得由"严重程度提示"反推金额：那会形成循环论证
-                # （先按严重度猜金额 → 再用金额阈值定严重度）。
-                # LLM 未从原文提取到金额时一律视为未量化。
+                # W14：文档分析路径的 severity_hint 与 _severity_to_signals 已删除。
+                # 那条链路等于"模型说它重大 → 引擎给它 major_violation + is_key_control
+                # → 定级更高"，是模型绕过确定性引擎直接定级的通道。
+                # 文档分析只负责"报告存在缺口"，定级一律交给引擎按证据规则判定。
+                "signals": {"absence_of_control": True},
                 "loss_amount": None,
                 "loss_source": LOSS_UNQUANTIFIED,
                 "basis_hint": "",
@@ -507,7 +555,17 @@ def extract_control_evidence(
                 "area": f.get("area", "未分类"),
                 "description": f["description"],
                 "coso_element": f.get("coso_element", "控制活动"),
-                "signals": f.get("signals", {"absence_of_control": True}),
+                # 【W17 实测修正】模型给的 signals **不得进入定级**。
+                # `grade_defect` 直接消费这些信号：major_violation /
+                # management_override → 重大，is_key_control → 重要。
+                # 原来这里写的是 `f.get("signals", ...)`，等于模型填一个
+                # major_violation=true 就能把缺陷顶到"重大"——
+                # 与已封堵的 severity_hint 通道是同一类越权，但更隐蔽：
+                # 静态审查只查 prompt 里有没有 severity 字段，抓不到 signals。
+                # 是真实模型实测（模型在 overall_assessment 里写出"重大缺陷"）
+                # 才暴露的。统一置为事实性信号，模型给的其他信号降级为待核线索。
+                "signals": {"absence_of_control": True},
+                "signal_lead": f.get("signals") or {},
                 # LLM 输出的金额无法区分"来自访谈原文"还是幻觉，
                 # 故不作为分级依据，仅保留为待核线索供人工复核。
                 "loss_amount": None,
@@ -540,12 +598,5 @@ def extract_control_evidence(
     }
 
 
-def _severity_to_signals(severity: str) -> Dict[str, bool]:
-    if severity == "重大":
-        return {"absence_of_control": True, "major_violation": True, "is_key_control": True}
-    elif severity == "重要":
-        return {"absence_of_control": True, "is_key_control": True}
-    else:
-        return {"absence_of_control": True}
 
 

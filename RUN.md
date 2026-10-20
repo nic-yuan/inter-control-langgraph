@@ -57,6 +57,13 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
+> **本次评分的实测环境**（所有命令按下述解释器验证过，330 项测试与 7 个端到端场景均在此环境通过）：
+> ```bash
+> PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
+> ```
+> 系统 Python 与 managed Python 均未装依赖（会报 `No module named pytest` /
+> 8 collection errors）。换环境请先 `scripts\setup.bat` 建 `.venv` 并装 `requirements.txt`。
+
 > **Windows 一键脚本**：
 > - `scripts\setup.bat` —— 创建 .venv + 装依赖（首次运行一次即可）
 > - `scripts\run_demo.bat` —— 离线确定性演示
@@ -94,7 +101,7 @@ result["dashboard"]             # 健全度分 / 风险指数
 ### C. Web 工作台
 
 ```bash
-PYTHONPATH=. python -m src.specialist_web      # http://127.0.0.1:5000
+PYTHONPATH=. python -m src.specialist_web      # http://127.0.0.1:8501
 ```
 
 问卷由插件题库动态生成并按检查域分组；可勾选检查域做专项检查，

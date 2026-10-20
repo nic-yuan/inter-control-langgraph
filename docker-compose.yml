@@ -1,33 +1,24 @@
 version: '3.8'
 
+# 应用入口是 Flask 三栏工作台（src/specialist_web.py，默认端口 8501）。
+# 旧配置里的 streamlit 服务已随 Streamlit 界面下线一并移除，
+# 且端口曾映射为 5000:5000 —— 与 Flask 实际监听的 8501 不一致，必然 502。
 services:
   app:
     build: .
     container_name: compliance-check-app
     restart: always
     ports:
-      - "5000:5000"
+      - "8501:8501"
     volumes:
       - ./data:/app/data
+      - ./output:/app/output
       - ./logs:/app/logs
       - ./.env:/app/.env:ro
     environment:
       - TZ=Asia/Shanghai
-    networks:
-      - compliance-network
-
-  streamlit:
-    build: .
-    container_name: compliance-streamlit
-    restart: always
-    command: ["streamlit", "run", "streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
-    ports:
-      - "8501:8501"
-    volumes:
-      - ./data:/app/data
-      - ./.env:/app/.env:ro
-    environment:
-      - TZ=Asia/Shanghai
+      - PORT=8501
+      - PYTHONPATH=/app
     networks:
       - compliance-network
 
@@ -39,9 +30,9 @@ services:
       - "80:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./static:/app/static:ro
     depends_on:
       - app
-      - streamlit
     networks:
       - compliance-network
 

@@ -41,7 +41,7 @@ scripts\setup.bat          # 或：pip install -r requirements.txt
 
 # 2) 启动 Web 界面
 scripts\start_web.bat      # 或：python -m src.specialist_web
-#    浏览器打开 http://127.0.0.1:5000
+#    浏览器打开 http://127.0.0.1:8501   （端口用环境变量 PORT 改）
 
 # 3) 命令行跑一次检查并生成交付包
 python scripts/deliver.py package --case my_case.json --out 交付包/

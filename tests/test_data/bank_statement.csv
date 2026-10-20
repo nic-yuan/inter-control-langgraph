@@ -1,0 +1,6 @@
+﻿account,name,balance
+1001-CASH-USD,Bank Statement Operating,1249850.50
+1002-CASH-EUR,Bank Statement EUR,850120.75
+1003-CASH-CNY,Bank Statement CNY,5200000.00
+1101-AR-TRADE,AR Subledger,2098750.00
+1202-INV-RM,Raw Materials only in subledger,450000.00
