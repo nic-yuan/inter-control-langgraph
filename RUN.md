@@ -14,7 +14,7 @@ src/
 ├── state/__init__.py            # ComplianceCheckState（S0–S8 字段）
 ├── plugins/                     # 检查域插件（W4：新增检查域不改基座）
 │   ├── spec.py                  # 插件协议（Rule/Plugin）
-│   └── domains/                 # 16 个业务域规则包，共 94 条规则（91 条生效）
+│   └── domains/                 # 18 个业务域规则包，共 116 条规则（默认生效 110）
 ├── knowledge/
 │   ├── regulations/             # 制度库 36 份（含 18 项应用指引官方原文）
 │   ├── defect_grading.py        # 缺陷分级引擎 + 依据回溯
@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，330 项测试与 7 个端到端场景均在此环境通过）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，405 项测试与 7 个端到端场景均在此环境通过）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -155,11 +155,13 @@ python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 330 passed, 1 skipped, 349 subtests
+python -m pytest tests -q              # 405 passed, 1 skipped, 504 subtests
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 ```
 
 分层：`test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
 `test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、
-`test_evidence_integrity`、`test_specialist_workflow`。
+`test_w12_semantics`、`test_w14_semantics_corpus`、`test_w14_llm_prompt_guard`、
+`test_w15_recon`、`test_w16_new_domains`、`test_w17_llm_degradation`、
+`test_w18_deployment_sanity`、`test_evidence_integrity`、`test_specialist_workflow`。
