@@ -155,11 +155,59 @@ _PRESENT_MARKS = (
 )
 
 
+# ---------------------------------------------------------------------------
+# 四态标准取值（W19 / R1）
+#
+# 界面此前只有「是 / 否 / 未回答」，而真实控制状态有四种。最要命的是
+# "有制度但不执行"——实务中最常见的情况——在两个格子之间无处安放：
+# 选"是"缺陷凭空消失，选"否"被判成设计缺陷（可制度明明存在）。
+# 底层 classify_answer 早就能返回 weak，但界面给不出这个选项，等于白有：
+# 116 条规则里只有 2 条带运行缺陷信号，运行缺陷几乎永远出不来。
+#
+# 反向规则问"控制是否存在"、正向规则问"风险迹象是否存在"，措辞必须分开，
+# 否则"已建立且有效执行"出现在风险类题目上语义完全反了。
+# ---------------------------------------------------------------------------
+
+NA_ANSWER = "不适用"
+
+# (界面文案, verdict)：control=控制存在性题，risk=风险迹象题
+FOUR_STATE_OPTIONS: Dict[str, Tuple[Tuple[str, str], ...]] = {
+    "control": (
+        ("已建立且有效执行", "present"),
+        ("有制度但执行不到位", "weak"),
+        ("未建立", "absent"),
+        (NA_ANSWER, "unknown"),
+    ),
+    "risk": (
+        ("存在风险迹象", "present"),
+        ("偶有发生", "weak"),
+        ("不存在", "absent"),
+        (NA_ANSWER, "unknown"),
+    ),
+}
+
+# 精确取值映射：下拉框取值不许靠词表猜，必须显式命中（"不适用"尤其不能被
+# 词表里的"不""未"之类反推成 absent，那是把回避当成缺陷）
+_EXPLICIT_VERDICTS: Dict[str, str] = {
+    label: verdict
+    for opts in FOUR_STATE_OPTIONS.values()
+    for label, verdict in opts
+}
+
+
+def is_not_applicable(answer: Any) -> bool:
+    """回答是否为「不适用」。选它 = 本公司无此业务，须从覆盖率分母中扣除。"""
+    return str(answer or "").strip() in (NA_ANSWER,)
+
+
 def classify_answer(answer: Any) -> str:
     """把任意措辞的回答归一化为控制存在性判定（absent/weak/present/unknown）。"""
     a = str(answer or "").strip()
     if not a:
         return "unknown"
+    # 下拉框的标准取值优先：显式映射，不走词表
+    if a in _EXPLICIT_VERDICTS:
+        return _EXPLICIT_VERDICTS[a]
     for n in _NEUTRALIZE:
         a = a.replace(n, "")
     a = _RESULT_NEG_RE.sub("", a)

@@ -125,6 +125,10 @@ S0–S6 六条路径（连通性 / 文档分析 / 访谈分析 / 整改润色 / 
 | I16 | 对账差异是**证据不是缺陷**：只补证据链，不得因此新增缺陷或改变定级 | test_w15_recon |
 | I17 | 对账输出（含错误输出）必须通过 `gl_recon_reader` Schema，解析不出就记错误不猜数 | test_w15_recon |
 | I18 | 新增检查域不得与既有规则 key 撞车（撞车会静默覆盖旧检查项） | test_w16_new_domains |
+| I29 | 作答为 `weak`（有制度但执行不到位）时缺陷类型必须是**运行缺陷**，且不得同时留下"控制缺失"信号（认定理由不许自相矛盾） | test_w19::TestWeakYieldsOperatingDefect |
+| I30 | `weak` 不得下调严重度：缺陷类型与严重度是两个维度，关键控制的 weak 仍须判重要缺陷 | test_w19::TestWeakDoesNotDowngrade |
+| I31 | 「不适用」必须付出代价：不计入已作答、不计入覆盖率分母，且须逐条披露交人工确认（防全选不适用刷满覆盖率） | test_w19::TestNotApplicableGuardrail |
+| I32 | 问卷界面必须给出四态选项，不得退回二值取值「是 / 否」 | test_w19::TestWebRendersFourStates |
 
 ---
 

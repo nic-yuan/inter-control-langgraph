@@ -236,6 +236,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "effective_key_count": {
+          "type": "integer",
+          "description": "覆盖率分母：已扣除声明「不适用」的检查点（W19）"
+        },
+        "not_applicable_keys": {
+          "type": "array",
+          "description": "声明「不适用」的检查点，不计入分母且须逐条人工确认（W19）",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
@@ -277,6 +288,20 @@
         },
         "unrecognized_count": {
           "type": "integer"
+        },
+        "unclassified_keys": {
+          "type": "array",
+          "description": "已识别但语义无法判定的回答：既不触发缺陷也不算控制良好，须交人工",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_applicable_keys": {
+          "type": "array",
+          "description": "声明「不适用」的检查点（W19）：已从覆盖率分母扣除，须人工确认",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

@@ -605,8 +605,15 @@ def assess_input_sufficiency(case: Dict[str, Any], scope: Dict[str, Any]) -> Dic
     if not isinstance(q, dict):
         q = {}
     known = _scoped_keys(case)
-    answered = [k for k in q if k in known and str(q[k] or "").strip()]
-    rate = (len(answered) / len(known)) if known else 0.0
+    # 「不适用」= 本公司无此业务：既不算已作答，也不计入分母。
+    # 若计入分母，填问卷的人只要全选"不适用"就能把覆盖率刷到 100%，
+    # 等于给回避发通行证 —— 这个选项必须带代价。
+    na_keys = sorted(k for k in q if k in known and _plugins.is_not_applicable(q[k]))
+    na_set = set(na_keys)
+    answered = [k for k in q
+                if k in known and k not in na_set and str(q[k] or "").strip()]
+    denom = len(known) - len(na_keys)
+    rate = (len(answered) / denom) if denom else 0.0
 
     docs = [f for f in (case.get("uploaded_files") or []) if f]
     interviews = [r for r in (case.get("interview_records") or []) if r]
@@ -632,6 +639,12 @@ def assess_input_sufficiency(case: Dict[str, Any], scope: Dict[str, Any]) -> Dic
         limitations.append("无文档或访谈佐证，证据仅来自被检查方自述")
     if material_rate < 0.5:
         limitations.append(f"输入资料完备性 {materials}，不足一半")
+    if na_keys:
+        # 逐条披露：不适用是使用者单方面声明，不披露就变成静默缩范围
+        limitations.append(
+            f"问卷中 {len(na_keys)} 项被填为「不适用」（本公司无此业务），"
+            f"已从覆盖率分母中扣除，须逐条人工确认是否确属不适用："
+            + "、".join(na_keys))
 
     if not has_any_input:
         verdict = "严重不足"
@@ -645,6 +658,8 @@ def assess_input_sufficiency(case: Dict[str, Any], scope: Dict[str, Any]) -> Dic
     return {
         "answered_count": len(answered),
         "known_key_count": len(known),
+        "effective_key_count": denom,
+        "not_applicable_keys": na_keys,
         "coverage_rate": round(rate, 3),
         "materials_completeness": materials,
         "materials_provided": provided_n,
@@ -1085,7 +1100,9 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
     })
     unrecognized = unrecognized_question_keys(case)
     scoped_keys = _scoped_keys(case)
-    answered = {k for k in (case.get("questionnaire") or {}) if k in scoped_keys}
+    _q = case.get("questionnaire") or {}
+    answered = {k for k in _q if k in scoped_keys}
+    na_declared = sorted(k for k in answered if _plugins.is_not_applicable(_q.get(k)))
     sufficiency = assess_input_sufficiency(case, scope)
     # 检查范围：声明了域就是"专项检查"，结论只对声明范围负责
     scoped = _plugins.resolve_domains(case.get("check_domains"))
@@ -1116,6 +1133,8 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
             # 已识别但语义无法判定的回答：既不触发缺陷也不算"控制良好"，
             # 静默跳过会让使用者以为已判定。必须逐项列出交人工确认。
             "unclassified_keys": sorted(unclassified_answers(case)),
+            # 声明「不适用」的项：已从覆盖率分母扣除，须人工确认
+            "not_applicable_keys": na_declared,
         },
         "check_domains": ([p.id for p in scoped] if scoped
                           else list(_plugins.domain_ids())),

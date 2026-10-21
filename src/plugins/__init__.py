@@ -16,7 +16,8 @@ import os
 import pkgutil
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from .spec import Plugin, Rule, rule_matches
+from .spec import (Plugin, Rule, rule_matches, classify_answer,
+                   is_not_applicable, NA_ANSWER, FOUR_STATE_OPTIONS)
 
 # 损失来源常量（与 defect_grading 保持一致，避免插件反向依赖基座时循环导入）
 LOSS_FROM_INPUT = "input"
@@ -189,6 +190,31 @@ def _loss_for(key: str, case: Dict[str, Any]) -> Tuple[Optional[float], str]:
     return None, LOSS_UNQUANTIFIED
 
 
+def _signals_for_verdict(base: Any, verdict: str) -> Dict[str, Any]:
+    """按作答语义修正缺陷信号（W19 / R1）。
+
+    规则的 signals 是写死的静态值，116 条里只有 2 条带 control_designed_not_run。
+    于是"有制度但不执行"被统统判成设计缺陷：认定理由写着"控制设计缺失"，
+    整改建议却让人去建一个早就存在的制度 —— 建议一出口，专业度归零。
+
+    作答语义优先于规则默认值（两个方向都要改，否则认定理由会自相矛盾）：
+      weak   → 运行缺陷（设计合理但未有效执行），同时清掉"控制缺失"
+      absent → 设计缺陷（控制缺失），同时清掉"未有效执行"
+
+    注意：weak **不是**"更轻的缺陷"。缺陷类型与严重度是两个维度，
+    这里只动类型，严重度仍由 grade_defect 按 signals 独立判定，不得因 weak 降级。
+    """
+    s = dict(base or {})
+    if verdict == "weak":
+        s.pop("absence_of_control", None)
+        s.pop("control_missing", None)
+        s["control_designed_not_run"] = True
+    elif verdict == "absent":
+        s.pop("control_designed_not_run", None)
+        s["absence_of_control"] = True
+    return s
+
+
 def evaluate_all(case: Dict[str, Any],
                  domain_ids: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
     """对 case 求值规则，返回 findings 列表。
@@ -208,13 +234,15 @@ def evaluate_all(case: Dict[str, Any],
             if not rule_matches(r, q.get(r.key)):
                 continue
             loss_amount, loss_source = _loss_for(r.key, case)
+            verdict = classify_answer(q.get(r.key))
             findings.append({
                 "key": r.key,
                 "plugin_id": plugin.id,
                 "area": r.area,
                 "description": r.description,
                 "coso_element": r.coso_element,
-                "signals": dict(r.signals),
+                "signals": _signals_for_verdict(r.signals, verdict),
+                "answer_verdict": verdict,
                 "loss_amount": loss_amount,
                 "loss_source": loss_source,
                 "loss_hint": r.loss_hint,

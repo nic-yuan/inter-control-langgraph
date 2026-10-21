@@ -274,16 +274,16 @@ def _render_questionnaire_section() -> str:
                     f'<span style="font-weight:400;color:#9ca3af"> · {std}</span></summary>')
         for b in items:
             key = b["key"]
-            yes_label = "是（存在该风险迹象）" if b["positive"] else "是（已建立控制）"
-            no_label = "否（不存在）" if b["positive"] else "否（未建立/无）"
-            # value 用朴素的"是/否"：反向规则由"否"触发、正向规则由"是"触发，
-            # 同一组取值对两类规则都成立，也便于预填模板复用。
+            # 四态（W19/R1）：二值装不下"有制度但执行不到位"，而它恰恰是最常见的
+            # 真实情况。取值直接取自插件层的标准字典，界面不再自己造词。
+            opts = _plugins.FOUR_STATE_OPTIONS["risk" if b["positive"] else "control"]
+            option_html = "".join(
+                f'<option value="{label}">{label}</option>' for label, _ in opts)
             html.append(
                 f'      <label title="{std}">{b["question"]}</label>'
                 f'<select name="q_{key}" data-plugin="{b["plugin_id"]}">'
                 f'<option value="">未回答</option>'
-                f'<option value="是">{yes_label}</option>'
-                f'<option value="否">{no_label}</option>'
+                f'{option_html}'
                 f'</select>'
             )
         html.append('      </details>')
