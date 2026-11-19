@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，753 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，783 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -193,7 +193,7 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 
 ## 4. API
 
-工作台共 **27 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口 + W2（2.2.0）新增 2 条异步进度入口 + W3（2.3.0）新增 1 条单篇文档导出。
+工作台共 **28 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口 + W2（2.2.0）新增 2 条异步进度入口 + W3（2.3.0）新增 1 条单篇文档导出 + W7（2.7.0）新增 1 条 Excel 台账导出。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -215,6 +215,7 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 | GET | `/api/cases/compare?a=&b=` | 两期对比（整改跟踪） |
 | GET | `/api/export/<case_id>?format=word` 或 `html` | 导出 Word / 打印版 HTML |
 | GET | `/api/export/<case_id>/doc/<doc_key>?format=md` 或 `docx` | **W3**：单篇文档导出（结果区导航用）；未知/未生成 key → 404，不支持格式 → 400 |
+| GET | `/api/export/<case_id>/excel?kind=defect` 或 `tracker` | **W7**：Excel 缺陷台账 / 整改跟踪表（xlsx） |
 | POST | `/api/parse` | 上传文件解析并匹配输入材料字段 |
 | POST | `/api/evidence/<case_id>` | 上传证据 |
 | GET | `/api/evidence/<case_id>` | 列出证据 |
@@ -232,14 +233,14 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 753 passed / 2 skipped / 678 subtests（42 个测试文件）
+python -m pytest tests -q              # 783 passed / 2 skipped / 678 subtests（45 个测试文件）
                                        # W1 前基线：422 passed / 1 skipped / 504 subtests（23 个测试文件）
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 python scripts/e2e_check.py            # 端到端 7 场景不变式校验
 python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 exit 1）
 ```
 
-分层：共 **42 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
+分层：共 **45 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
 `test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`；
 W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wizard` 向导与进度 /
 `test_w21_logging` 日志轮转；W3 新增 3 个 W22 守门文件：`test_w22_schema_audit` 契约审计 /
@@ -249,7 +250,9 @@ W4 新增 3 个 W23 守门文件：`test_w23_safety_wiring` 门4/门5 接线 /
 W5 新增 3 个 W24 守门文件：`test_w24_hitl_decisions` 逐项决策 /
 `test_w24_hitl_ui` HITL 界面 / `test_w24_question_split` 拆题与别名；
 W6 新增 3 个 W25 守门文件：`test_w25_web_capabilities` 四个能力入口 /
-`test_w25_hitl_lib_api` 库 API 不再自动批准 / `test_w25_metadata_signoff` 元数据与签署页）——
+`test_w25_hitl_lib_api` 库 API 不再自动批准 / `test_w25_metadata_signoff` 元数据与签署页；
+W7 新增 3 个 W26 守门文件：`test_w26_ui_accessibility` 响应式与可访问性 /
+`test_w26_deliver_profile` 交付包 core/full / `test_w26_excel_export` Excel 台账）——
 `test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
 `test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、`test_w12_semantics`、

@@ -1,7 +1,25 @@
 # 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
 > 只记**还没做**的。已完成的在 `ACCEPTANCE.md`、`CHANGELOG.md` 与 git 历史里。
-> 最后更新：2026-11-20（W6 / 2.6.0 后）
+> 最后更新：2026-11-20（W7 / 2.7.0 后）
+
+---
+
+## W7（2.7.0，2026-11-20）已完成 —— 供回溯，勿重复做
+
+- **交付包瘦身 R3**：CLI 默认 core（9 件核心 + README + result.json = 11 文件），
+  `--profile full` 保持 17 件；质量分移出交付包、政策雷达并入报告附录。
+  守门：`test_w26_deliver_profile`（23）。
+- **Excel 台账**：`src/exporters/excel_ledger.py`（缺陷 11 列 / 整改 6 列）+ Web 导出按钮与
+  `GET /api/export/<case_id>/excel`。守门：`test_w26_excel_export`（3）。
+- **响应式 + 可访问性**：三断点（1439/1024/767）、跳转链接、focus-visible、
+  aria 标签、问卷 133 select 全 id/for、打印只留正文。守门：`test_w26_ui_accessibility`（4）。
+
+### W7 已知缺口
+
+- `build_package` API 默认 full 与 CLI 默认 core 不一致（兼容旧调用所致），文档已说明。
+- `deliver.py` 在 import 时 bootstrap 会加载 .env，测试需延迟导入（已在测试侧规避，根治待评审）。
+- 08/11/14 仅 full 输出；便携包不打包 Python 运行时；Docker/waitress 未实测。
 
 ---
 

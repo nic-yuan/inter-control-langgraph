@@ -5,6 +5,44 @@
 
 ---
 
+## [2.7.0] - 2026-11-20
+
+W7「能交付：交付包瘦身 + 响应式 + Excel」。核心判断：**客户拿到的东西要能直接交出去**——
+交付包仍一次给 16–17 件（含工具自评质量分），界面在 1024/768 宽会溢出，缺陷台账/整改
+跟踪表只能用 Word 看。本轮按 R3 收敛交付包、补三档响应式与可访问性、新增 Excel 台账。
+
+### 新增（Added）
+
+- **交付包档位（R3）**：`deliver.py package` 默认 `--profile core`——**9 件核心 + README + result.json
+  = 11 个文件**；质量评分不再随包交付（仅控制台/返回值），政策雷达并入 07 报告附录；
+  `--profile full` 保持 17 件（含质量分/看板/制度/证据清单）。`--with-dashboard` 可按需加看板。
+- **Excel 台账**：新增 `src/exporters/excel_ledger.py`（缺陷台账 11 列、整改跟踪 6 列；深色表头/
+  冻结首行/列宽自适应/空数据合法）；Web 结果区新增「缺陷台账 Excel」「整改跟踪 Excel」按钮，
+  对应 `GET /api/export/<case_id>/excel?kind=defect|tracker`。
+- **响应式三断点**：≥1440 三栏 / 1024–1439 两栏 / <1024 单栏 + 导航横排 / <768 移动端；
+  打印样式只保留正文。
+- **可访问性**：跳转正文链接、`:focus-visible` 焦点样式、结果导航 `aria-label`、
+  提示区 `role="status" aria-live`、问卷 133 个 select 全部补 `id` 与 `label for`。
+
+### 变更（Changed）
+
+- 版本号 `APP_VERSION` 升至 **2.7.0**；工作台路由 27 → **28**。
+- `build_package(case, out)` 两参旧调用仍等价 full（回归兼容）；CLI 默认 core。
+
+### 未实测 / 已知
+
+- 便携包不打包 Python 运行时（客户自备 Python 3.11+）；Docker/waitress 仍未实测。
+- 政策雷达附录与报告内既有小节内容有重叠（当前静态库较短，可忽略）。
+
+### 测试（Tests）
+
+- 新增 3 个守门文件：`test_w26_deliver_profile`（23）、`test_w26_excel_export`（3）、
+  `test_w26_ui_accessibility`（4）。
+- **全量回归**：**783 passed / 2 skipped / 678 subtests / 0 failed（45 个测试文件）**；
+  e2e 7/7；`g0_check` 10/10。
+
+---
+
 ## [2.6.0] - 2026-11-20
 
 W6「能力补齐与交付可信」。核心判断：**后端做好的能力必须能点到**——2.5.0 仍有 4 个后端
