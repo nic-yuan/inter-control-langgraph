@@ -1,7 +1,25 @@
 # 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
 > 只记**还没做**的。已完成的在 `ACCEPTANCE.md`、`CHANGELOG.md` 与 git 历史里。
-> 最后更新：2026-11-20（W5 / 2.5.0 后）
+> 最后更新：2026-11-20（W6 / 2.6.0 后）
+
+---
+
+## W6（2.6.0，2026-11-20）已完成 —— 供回溯，勿重复做
+
+- **四个能力入口**：两期对比弹窗、案例工作台内重开、访谈 LLM 分析按钮、证据关联缺陷下拉。
+  守门：`test_w25_web_capabilities`（5）。
+- **草稿自动保存/恢复**：localStorage 800ms 防抖 + 恢复提示 + 离开提醒 + 清空草稿。
+- **HITL 库 API 假门修复**：`run_specialist_graph(hitl=True)` 不再自动批准（显式
+  `auto_approve=True` 才允许，决策标 `operator="auto"`）；决策记录加 operator/auto_approved。
+  守门：`test_w25_hitl_lib_api`（9）。
+- **报告元数据 + 签署页**：引擎版本/生成时间/外部模型/数据出境披露 + 编制/复核/批准签署栏。
+  守门：`test_w25_metadata_signoff`（9）。
+
+### W6 已知缺口
+
+- 无账号体系：操作人只能自由填写（缺省"本机操作员"），无鉴权身份绑定。
+- `auto_approve=True` 的交付件正文不显示"自动确认"（仅决策记录可查），对外交付前需人工核查。
 
 ---
 

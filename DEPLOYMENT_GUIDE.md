@@ -1,6 +1,6 @@
 # 部署指南（Docker Compose + Nginx）
 
-> 当前应用入口是 **Flask 三栏工作台** `src/specialist_web.py`，版本 **2.5.0**，
+> 当前应用入口是 **Flask 三栏工作台** `src/specialist_web.py`，版本 **2.6.0**，
 > **默认只监听本机 `HOST=127.0.0.1`、端口 `PORT=8501`**；生产形态用
 > **waitress**（`WSGI_SERVER=waitress`，2.2.0 起），文件日志按大小轮转（见 §三）。
 > 描述钉钉机器人、Streamlit 界面、5000 端口的旧部署文档已移至
@@ -114,7 +114,7 @@ docker compose up -d --build
 
 # 3) 验证（/healthz 是公开路径，不需要登录）
 curl -s http://127.0.0.1:8501/healthz
-# 期望：{"ok":true,"version":"2.5.0","persistence":"sqlite",
+# 期望：{"ok":true,"version":"2.6.0","persistence":"sqlite",
 #        "llm_enabled":false,"auth_enabled":true,"langgraph":true,...}
 curl -s http://127.0.0.1:8501/api/status          # 启用登录后需先认证
 docker compose logs -f app

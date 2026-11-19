@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，730 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，753 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -107,6 +107,10 @@ result["dashboard"]             # 健全度分 / 风险指数
 ```
 
 纯确定性引擎（不经 LangGraph）：`from src.ic_specialist.director import run_specialist_check`。
+
+> **HITL 库 API（2.6.0 起破坏性变更）**：`run_specialist_graph(hitl=True)` **不再自动批准**，
+> 会抛 `ValueError`；请改用 `start_specialist_run()/resume_specialist_run()`，
+> 仅测试/演示可显式传 `auto_approve=True`（决策记录标 `operator="auto"`）。
 
 ### C. Web 工作台
 
@@ -228,14 +232,14 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 730 passed / 2 skipped / 678 subtests（39 个测试文件）
+python -m pytest tests -q              # 753 passed / 2 skipped / 678 subtests（42 个测试文件）
                                        # W1 前基线：422 passed / 1 skipped / 504 subtests（23 个测试文件）
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 python scripts/e2e_check.py            # 端到端 7 场景不变式校验
 python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 exit 1）
 ```
 
-分层：共 **39 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
+分层：共 **42 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
 `test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`；
 W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wizard` 向导与进度 /
 `test_w21_logging` 日志轮转；W3 新增 3 个 W22 守门文件：`test_w22_schema_audit` 契约审计 /
@@ -243,7 +247,9 @@ W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wiz
 W4 新增 3 个 W23 守门文件：`test_w23_safety_wiring` 门4/门5 接线 /
 `test_w23_guardrails_apply` 三模块接入 / `test_w23_llm_live` 越权检测回归；
 W5 新增 3 个 W24 守门文件：`test_w24_hitl_decisions` 逐项决策 /
-`test_w24_hitl_ui` HITL 界面 / `test_w24_question_split` 拆题与别名）——
+`test_w24_hitl_ui` HITL 界面 / `test_w24_question_split` 拆题与别名；
+W6 新增 3 个 W25 守门文件：`test_w25_web_capabilities` 四个能力入口 /
+`test_w25_hitl_lib_api` 库 API 不再自动批准 / `test_w25_metadata_signoff` 元数据与签署页）——
 `test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
 `test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、`test_w12_semantics`、

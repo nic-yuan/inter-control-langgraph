@@ -68,7 +68,7 @@ python scripts/deliver.py compare --prev-id <id1> --curr-id <id2>
 ## 四、自检与测试
 
 ```bash
-python -m pytest tests -q              # 730 通过 / 2 skipped / 678 subtests（W5 后）
+python -m pytest tests -q              # 753 通过 / 2 skipped / 678 subtests（W6 后）
 python scripts/e2e_check.py            # 端到端 7 个场景不变式校验
 python scripts/g0_check.py             # 安全止血自检（G0 门槛：配置/持久化/鉴权/LLM 开关）
 python scripts/quality_check.py        # 产出质量五维评分自检
@@ -97,7 +97,7 @@ src/
 └── specialist_web.py   Flask Web 界面
 scripts/                e2e_check / deliver / quality_check / import_yyzy
 schemas/                JSON Schema（全部 additionalProperties:false）
-tests/                  730 项测试 + 语料 + 基线
+tests/                  753 项测试 + 语料 + 基线
 ```
 
 ## 六、文档
