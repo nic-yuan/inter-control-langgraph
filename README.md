@@ -13,7 +13,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| 检查域插件化 | 18 个检查域插件、116 条检查规则（默认生效 110），覆盖组织架构、人力薪酬、存货固资、合同、担保、研发、工程、财务报告、预算、外包、内部信息传递、销售与收款、资金与报销、税务管理、渠道与代理、投后管理、证照审查（显式放行）、通用控制（含 ITGC/反舞弊） |
+| 检查域插件化 | 18 个检查域插件、156 条检查规则（默认生效 150，资金/销售/核心控制已拆原子题），覆盖组织架构、人力薪酬、存货固资、合同、担保、研发、工程、财务报告、预算、外包、内部信息传递、销售与收款、资金与报销、税务管理、渠道与代理、投后管理、证照审查（显式放行）、通用控制（含 ITGC/反舞弊） |
 | 权威依据 | 制度库 36 份：COSO 2013、《企业内部控制基本规范》、**全套 18 项应用指引官方原文**、《评价指引》、IIA 标准等 |
 | 缺陷认定 | 设计/运行 × 重大/重要/一般；问卷按**四态**作答（已建立且有效执行／有制度但执行不到位／未建立／不适用），答"执行不到位"判**运行缺陷**而非设计缺陷，答"不适用"不计入覆盖率分母并逐条披露；定级口径显式披露（定量/定性），无量化依据时**绝不套用金额阈值** |
 | 依据可回溯 | 每条缺陷标注〔制度库原文可核验〕或〔制度库未收录，须核对原文〕，未收录的**不冒充已核验** |
@@ -68,7 +68,7 @@ python scripts/deliver.py compare --prev-id <id1> --curr-id <id2>
 ## 四、自检与测试
 
 ```bash
-python -m pytest tests -q              # 696 通过 / 2 skipped / 504 subtests（W4 后）
+python -m pytest tests -q              # 730 通过 / 2 skipped / 678 subtests（W5 后）
 python scripts/e2e_check.py            # 端到端 7 个场景不变式校验
 python scripts/g0_check.py             # 安全止血自检（G0 门槛：配置/持久化/鉴权/LLM 开关）
 python scripts/quality_check.py        # 产出质量五维评分自检
@@ -83,7 +83,7 @@ python tests/eval/baseline.py diff     # 与基线对比，确认无回归
 ```
 src/
 ├── plugins/            检查域插件（新增检查域不改基座）
-│   └── domains/        18 个业务域规则包（116 条规则）
+│   └── domains/        18 个业务域规则包（156 条规则）
 ├── knowledge/          双层知识库
 │   ├── regulations/    制度库（36 份，含 18 项应用指引原文）
 │   ├── defect_grading.py  缺陷分级引擎
@@ -97,7 +97,7 @@ src/
 └── specialist_web.py   Flask Web 界面
 scripts/                e2e_check / deliver / quality_check / import_yyzy
 schemas/                JSON Schema（全部 additionalProperties:false）
-tests/                  696 项测试 + 语料 + 基线
+tests/                  730 项测试 + 语料 + 基线
 ```
 
 ## 六、文档
