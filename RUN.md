@@ -184,7 +184,7 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 
 ## 4. API
 
-工作台共 **24 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口。
+工作台共 **26 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口 + W2（2.2.0）新增 2 条异步进度入口。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -193,6 +193,8 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 | GET/POST | `/login` | 登录页 / 提交口令（仅设置 `WEB_AUTH_PASSWORD` 后启用，否则 302 回 `/`） |
 | GET | `/logout` | 退出登录 |
 | POST | `/api/check` | 跑一次检查并存档（返回 `summary` / `docs` / `docs_html` / `case_id`） |
+| POST | `/api/check/start` | **W2**：启动异步检查，返回 `task_id`（中栏真实进度用；缺公司名 400） |
+| GET | `/api/check/progress/<task_id>` | **W2**：查询异步任务进度（`status/step/node/phase/elapsed_s`，完成时附 `result`） |
 | POST | `/api/check/hitl` | 启动带人工确认的检查，推进到第一个决策点 |
 | POST | `/api/check/hitl/resume` | 注入人工决策继续推进（`thread_id` + `decision`） |
 | GET | `/api/check/hitl/pending` | 待人工确认的运行列表（重启后可继续） |
