@@ -168,7 +168,8 @@ class TestSpecialistWorkflow(unittest.TestCase):
         self.assertIsNotNone(g)
 
     def test_08_hitl_runs_and_produces_same_result(self):
-        out = run_specialist_graph(SCRATCH_CASE, hitl=True)
+        # W6-A：hitl=True 不再自动批准（审计假门），仅测试/演示可显式 auto_approve
+        out = run_specialist_graph(SCRATCH_CASE, hitl=True, auto_approve=True)
         self.assertEqual(out["summary"]["ic_built"], True)
         self.assertEqual(out["summary"]["findings"], 8)
 

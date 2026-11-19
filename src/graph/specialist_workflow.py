@@ -309,9 +309,26 @@ def _hitl_parse(decision: Any,
         return "approved", [], "", f"决策解析异常：{type(e).__name__}: {e}"
 
 
+def _hitl_operator(decision: Any) -> Tuple[str, bool]:
+    """从 resume 决策里取操作人标记：(operator, auto_approved)。
+
+    - 人工决策可带 `"operator": "张三"` → 记录操作人；没有则记 "unknown"；
+    - 库 API 的演示自动确认会带 `"operator": "auto", "auto_approved": True`，
+      决策记录必须能区分"人审过"与"程序自己点的通过"（审计场景的假门）。
+    """
+    if not isinstance(decision, dict):
+        return "unknown", False
+    raw_operator = decision.get("operator")
+    operator = (raw_operator.strip() if isinstance(raw_operator, str) else "") or "unknown"
+    auto_approved = bool(decision.get("auto_approved")) or operator == "auto"
+    return operator, auto_approved
+
+
 def _hitl_record(stage: str, action: str, items: List[Dict[str, Any]],
                  comment: str, parse_error: str,
-                 removed: int = 0, changed: int = 0) -> Dict[str, Any]:
+                 removed: int = 0, changed: int = 0,
+                 operator: str = "unknown",
+                 auto_approved: bool = False) -> Dict[str, Any]:
     """单阶段决策记录（最终会进 guardrails.hitl_decisions，供归档/追溯）。"""
     record: Dict[str, Any] = {
         "stage": stage,
@@ -321,6 +338,9 @@ def _hitl_record(stage: str, action: str, items: List[Dict[str, Any]],
         "decided_at": _now_iso(),
         "removed": int(removed),
         "changed": int(changed),
+        # 谁做的决定：人工（operator=姓名/工号，缺省 unknown）或程序自动确认（auto）
+        "operator": operator or "unknown",
+        "auto_approved": bool(auto_approved),
     }
     if parse_error:
         record["parse_error"] = parse_error
@@ -354,8 +374,10 @@ def _hitl_apply_rejections(candidates: List[Any], decision: Any,
                     break
         enriched.append(merged)
     kept = [c for i, c in enumerate(candidates) if i not in rejected]
+    operator, auto_approved = _hitl_operator(decision)
     record = _hitl_record(stage, action, enriched, comment, parse_error,
-                          removed=len(rejected))
+                          removed=len(rejected), operator=operator,
+                          auto_approved=auto_approved)
     return kept, record
 
 
@@ -387,8 +409,10 @@ def _hitl_apply_defects(defects: List[Dict[str, Any]],
             defect = dict(defect)          # 不改原对象；只改等级字段
             defect["severity"] = severity_changes[index]
         kept.append(defect)
+    operator, auto_approved = _hitl_operator(decision)
     record = _hitl_record("S4", action, enriched, comment, parse_error,
-                          removed=len(rejected), changed=len(severity_changes))
+                          removed=len(rejected), changed=len(severity_changes),
+                          operator=operator, auto_approved=auto_approved)
     return kept, record
 
 
@@ -885,7 +909,12 @@ def resume_specialist_run(thread_id: str, decision: Any = "approved") -> Dict[st
 
     Args:
         thread_id: start_specialist_run 返回的句柄
-        decision: 人工决策（"approved" / 修改后的 findings / 备注等）
+        decision: 人工决策。支持 "approved"/"rejected" 字符串、
+            {"action":"approved","comment":...} 旧格式，以及
+            {"action":"items","items":[{"index":0,"action":"approve|reject",
+            "severity":"重大|重要|一般"}],"comment":"..."} 逐项格式。
+            可携带 `"operator": "张三"` 记录操作人；不带则记为 "unknown"。
+            可携带 `"auto_approved": true`（仅测试/演示）标记自动确认。
     """
     from langgraph.types import Command
 
@@ -1324,16 +1353,34 @@ def run_specialist_graph_stream(case: Dict[str, Any], use_llm: bool = False,
 
 
 def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,
-                         use_llm: bool = False) -> Dict[str, Any]:
+                         use_llm: bool = False,
+                         auto_approve: bool = False) -> Dict[str, Any]:
     """运行专项检查 LangGraph。
 
     Args:
         case: 案例字典（company, business_type, questionnaire, uploaded_files 等）
-        hitl: 是否启用 HITL 人工确认（需要交互式运行时支持）
+        hitl: 是否启用 HITL 人工确认。
+            **注意：hitl=True 时本函数不再自动批准**——必须改用
+            `start_specialist_run()` / `resume_specialist_run()` 注入真实人工决策；
+            仅测试/演示可显式传 `auto_approve=True`。
         use_llm: 是否启用 LLM 增强节点（白话解读/建议增强/报告润色，需要 API key）
+        auto_approve: 仅测试/演示用：允许用程序自动"通过"走完 HITL 断点。
+            **不得用于真实审计交付**——自动确认会在决策记录里标记
+            operator="auto" / auto_approved=True，报告不能据此声称"已人工复核"。
     Returns:
         {"summary": {...}, "docs": {...}}
+    Raises:
+        ValueError: hitl=True 且未传 auto_approve=True（避免自问自答的"假人工确认"）。
     """
+    if hitl and not auto_approve:
+        raise ValueError(
+            "hitl=True 需要真实的人工确认，不支持自动通过。请改用 "
+            "start_specialist_run() 拿到中断载荷、由人工确认后调用 "
+            "resume_specialist_run(thread_id, decision) 注入逐项决策；"
+            "仅测试/演示需要走通断点时，请显式传 auto_approve=True。"
+            "（旧实现内部用 Command(resume='approved') 自问自答跑完，"
+            "调用方会误以为'有人审过'——这在审计场景是假门，已禁用。）"
+        )
     initial = _case_to_state(case, hitl, use_llm=use_llm)
     wf = create_specialist_workflow(hitl=hitl, use_llm=use_llm)
 
@@ -1341,10 +1388,13 @@ def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,
         result = wf.invoke(initial)
         return _assemble(dict(result))
 
-    # HITL 模式：在中断点（S2/S3、S4、S5）暂停等待人工确认。
-    # 真实场景：宿主捕获 interrupt 载荷展示给人工，注入决策后用 Command(resume=决策) 继续。
-    # 此处以"自动确认"演示无头运行：stream 在每一处中断暂停，再用 Command(resume) 自动续跑，直到图结束。
+    # HITL 模式 + 显式 auto_approve（仅测试/演示）：在中断点暂停后由程序自动"通过"。
+    # 自动决策必须带 operator=auto / auto_approved=True，决策记录里可一眼区分。
     from langgraph.types import Command
+    auto_decision = {"action": "approved",
+                     "comment": "自动确认（仅测试/演示，未经人工复核）",
+                     "operator": "auto",
+                     "auto_approved": True}
     config = {"configurable": {"thread_id": f"sp-{uuid.uuid4().hex[:8]}"}}
     interrupts_seen = 0
     # 首次推进（在第一个中断处暂停）
@@ -1355,10 +1405,10 @@ def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,
         if not snap.next:  # 无挂起任务 → 图已结束
             break
         interrupts_seen += 1
-        # resume：从中断处继续（自动确认）。stream 会在下一处中断再次暂停。
-        for _ in wf.stream(Command(resume="approved"), config):
+        for _ in wf.stream(Command(resume=auto_decision), config):
             pass
-    logger.info("HITL 共触发人工确认点 %d 处（均已自动确认）", interrupts_seen)
+    logger.warning("HITL 共触发 %d 处决策点，全部由程序自动确认（operator=auto，"
+                   "仅测试/演示；正式报告不得据此声称已人工复核）", interrupts_seen)
     result = dict(wf.get_state(config).values)
     return _assemble(result)
 

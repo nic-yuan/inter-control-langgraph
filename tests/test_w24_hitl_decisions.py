@@ -119,9 +119,9 @@ class TestHitlRecordsAndCompat(_HitlBase):
                          "hitl=False 不应写入人工决策记录")
 
     def test_04_图内自动确认也走同一决策链(self):
-        # run_specialist_graph(hitl=True) 内部用 "approved" 自动续跑；
-        # 决策链必须同样生效（只是全部通过），且不得减少产出。
-        result = run_specialist_graph(dict(CASE), hitl=True)
+        # W6-A 起 hitl=True 必须显式 auto_approve=True 才允许自动确认；
+        # 决策链同样生效（只是全部通过、operator=auto），且不得减少产出。
+        result = run_specialist_graph(dict(CASE), hitl=True, auto_approve=True)
         decisions = self._decisions_of(result)
         self.assertEqual(len(decisions), 3)
         self.assertEqual(result["summary"]["findings"], self.base_findings)

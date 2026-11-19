@@ -1412,6 +1412,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
   <span>内控专项检查工作台 v__APP_VERSION__ · 专项检查（S0–S8）</span>
   <div style="display:flex;gap:8px;align-items:center">
     <button type="button" class="header-btn" onclick="loadPending()" id="btnPending" style="display:none">待确认 <span id="pendingCount">0</span></button>
+    <button type="button" class="header-btn" onclick="compareDialog()" id="btnCompare">两期对比</button>
     <button type="button" class="header-btn" onclick="loadHistory()" id="btnHistory">历史案例</button>
     <span id="statusBar" style="font-size:11px;opacity:.8"></span>
   </div>
@@ -1427,7 +1428,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <div class="wstep" data-w="4" onclick="showWizard(4)"><b>4</b><span>运行</span></div>
     </div>
     <div class="wizard-step" data-w="1">
-    <h3>第一层：基础信息</h3>
+    <h3>第一层：基础信息 <button type="button" class="small secondary" style="float:right;margin-top:0" onclick="clearDraft()">清空草稿</button></h3>
     <label>公司名称 *</label><input id="company" value="星海跨境贸易（深圳）有限公司">
     <label>主营业务</label><input id="main_business" value="通过 Temu/Amazon 向欧美销售家居用品">
     <label>业务类型 *</label>
@@ -1525,6 +1526,8 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
     <div class="section">
       <h3>第四层B：上传访谈记录</h3>
       <button class="secondary small" onclick="generateOutline()" id="btnOutline">生成访谈提纲</button>
+      <button class="secondary small" onclick="analyzeInterview()" id="btnAnalyze">分析访谈（LLM）</button>
+      <div id="interviewAnalysis" style="display:none;margin-top:8px;font-size:11px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px"></div>
       <div id="outlinePreview" style="margin-top:8px;font-size:11px;max-height:180px;overflow:auto;background:#f9fafb;border-radius:8px;padding:8px;display:none"></div>
       <label style="margin-top:8px">粘贴访谈记录（Q: / A: 格式）</label>
       <textarea id="interviewText" rows="4" placeholder="问：公司是否有书面的内控政策？&#10;答：没有，都是口头约定。&#10;&#10;问：采购下单前有独立审批吗？&#10;答：采购经理自己决定，没有第二人审核。"></textarea>
@@ -1551,6 +1554,9 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <div id="hitlPanel" style="display:none;margin-top:10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:8px;padding:10px">
         <div style="font-size:12px;font-weight:600;color:#92400e">⚠️ 待人工确认</div>
         <div id="hitlContent" style="font-size:12px;margin-top:6px;max-height:340px;overflow:auto"></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <input id="hitlOperator" placeholder="操作人（默认：本机操作员）" style="flex:1;font-size:12px;padding:4px 8px">
+        </div>
         <textarea id="hitlComment" rows="2" placeholder="修改意见（可留空；填写后将作为决策一并提交）" style="margin-top:6px"></textarea>
         <div style="margin-top:6px;display:flex;gap:6px">
           <button onclick="confirmHitl()" style="font-size:12px;padding:6px 10px">确认并继续</button>
@@ -2134,6 +2140,7 @@ function _applyResult(j){
   document.getElementById("evidencePanel").style.display="block";
   if(_currentCaseId)loadEvidence(_currentCaseId);
   light(8);_current="report";renderTabs();showDoc("report");
+  try{saveDraft();}catch(e){}
 }
 
 async function runCheckHitl(){
@@ -2162,9 +2169,11 @@ async function confirmHitl(){
   if(!_hitlThread)return;
   let comment=document.getElementById("hitlComment").value.trim();
   let items=_collectHitlItems();
+  // W6：记录操作人（当前无账号体系，先记本机操作员；W9+ 账号体系后可换成登录名）
+  let operator=(document.getElementById("hitlOperator")||{}).value||"本机操作员";
   let decision=items.length
-    ? {action:"items", comment:comment, items:items}
-    : (comment?{action:"approved",comment:comment}:{action:"approved"});
+    ? {action:"items", comment:comment, operator:operator, items:items}
+    : {action:"approved", comment:comment, operator:operator};
   document.getElementById("doc").textContent="提交决策，继续推进…";
   try{
     let r=await fetch("/api/check/hitl/resume",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -2352,7 +2361,11 @@ async function loadHistory(){
             发现 ${c.findings_count} 项 (重大${c.major_count}/重要${c.important_count}/一般${c.general_count})
             · ${c.created_at?c.created_at.substring(0,10):""}
           </div>
-          <button class="small" onclick="event.stopPropagation();deleteCase('${c.id}',this)">删除</button>
+          <span style="display:flex;gap:4px">
+            <button class="small" onclick="event.stopPropagation();compareWith('${c.id}')">对比</button>
+            <button class="small" onclick="event.stopPropagation();window.open('/api/export/${c.id}?format=html','_blank')">导出</button>
+            <button class="small" onclick="event.stopPropagation();deleteCase('${c.id}',this)">删除</button>
+          </span>
         </div>`;
       });
     }
@@ -2361,8 +2374,27 @@ async function loadHistory(){
     document.body.appendChild(modal);
   }catch(e){alert("加载失败: "+e)}
 }
-function openCase(caseId){
-  window.open("/api/export/"+caseId+"?format=html","_blank");
+async function openCase(caseId){
+  // W6：在工作台内重开历史案例（不是新窗口看 HTML 导出）
+  try{
+    let r=await fetch("/api/cases/"+caseId);
+    let j=await readJson(r);
+    if(j.error){toast(j.error,"err");return}
+    window._docs=j.docs_json||{};
+    window._docs_html=j.docs_html||{};
+    _currentCaseId=caseId;
+    let result=j.result_json||{};
+    let summary=result.summary||{};
+    document.getElementById("summary").style.display="block";
+    document.getElementById("summary").innerHTML=_summaryHtml(summary);
+    document.getElementById("exportBar").style.display="flex";
+    document.getElementById("caseIdLabel").textContent="案例ID: "+String(caseId).substring(0,8);
+    document.getElementById("evidencePanel").style.display="block";
+    loadEvidence(caseId);
+    light(8);_current="report";renderTabs();showDoc("report");
+    document.querySelectorAll(".modal-bg").forEach(m=>m.remove());
+    toast("已在工作台打开历史案例（可继续看证据/导出/对比）","ok");
+  }catch(e){toast("打开案例失败："+e.message,"err")}
 }
 async function deleteCase(caseId,btn){
   if(!confirm("确认删除此案例？"))return;
@@ -2427,17 +2459,24 @@ async function loadEvidence(caseId){
     }
   }catch(e){console.error("loadEvidence error:",e)}
 }
-function showEvidenceUpload(){
-  if(!_currentCaseId){alert("请先运行检查");return}
+async function showEvidenceUpload(){
+  if(!_currentCaseId){toast("请先运行检查","err");return}
+  let options='<option value="">（不关联）</option>';
+  try{
+    let r=await fetch("/api/cases/"+_currentCaseId);
+    let j=await readJson(r);
+    let defects=((j.result_json||{}).defect_table)||[];
+    options+=defects.map(d=>`<option value="${_esc(d.id||"")}">${_esc(d.id||"")} ${_esc(((d.area||"")+' '+(d.description||"")).slice(0,28))}</option>`).join("");
+  }catch(e){}
   let modal=document.createElement("div");
   modal.className="modal-bg";
   modal.onclick=e=>{if(e.target===modal)modal.remove()};
   modal.innerHTML=`<div class="modal">
     <h3 style="margin-top:0">上传证据文件</h3>
-    <p style="font-size:12px;color:#6b7280">支持截图、签字件、系统导出等。可关联到特定缺陷编号。</p>
+    <p style="font-size:12px;color:#6b7280">支持截图、签字件、系统导出等。可关联到特定缺陷编号（来自本次检查结果）。</p>
     <input type="file" id="evFile" style="margin:8px 0">
-    <label>关联缺陷编号（可选）</label>
-    <input id="evFindingRef" placeholder="例：F-001 或 留空">
+    <label>关联缺陷（可选）</label>
+    <select id="evFindingRef">${options}</select>
     <label>描述</label>
     <input id="evDesc" placeholder="证据说明">
     <button onclick="uploadEvidence()">上传</button>
@@ -2467,11 +2506,132 @@ async function deleteEvidence(evId){
   }catch(e){alert("删除失败: "+e)}
 }
 
+
+// ── W6：两期对比 ──
+async function compareDialog(prefillA){
+  try{
+    let r=await fetch("/api/cases");
+    let j=await readJson(r);
+    let cases=j.cases||[];
+    if(cases.length<2){toast("至少需要两个案例才能对比","err");return}
+    let opts=cases.map(c=>`<option value="${c.id}">${_esc(c.company)} · ${(c.created_at||"").slice(0,10)} · ${_esc(c.effectiveness||"未评级")}</option>`).join("");
+    let modal=document.createElement("div");
+    modal.className="modal-bg";
+    modal.onclick=e=>{if(e.target===modal)modal.remove()};
+    modal.innerHTML=`<div class="modal"><h3 style="margin-top:0">两期整改对比</h3>
+      <label>上期案例</label><select id="cmpA">${opts}</select>
+      <label>本期案例</label><select id="cmpB">${opts}</select>
+      <div style="margin-top:8px"><button type="button" onclick="runCompare()">开始对比</button>
+      <button type="button" class="secondary" onclick="this.closest('.modal-bg').remove()">关闭</button></div>
+      <div id="cmpResult" style="margin-top:10px;font-size:12px;white-space:pre-wrap;max-height:52vh;overflow:auto"></div></div>`;
+    document.body.appendChild(modal);
+    if(prefillA){let a=modal.querySelector("#cmpA");if(a)a.value=prefillA;}
+    if(cases.length>=2){let b=modal.querySelector("#cmpB");if(b)b.value=cases[0].id;}
+  }catch(e){toast("加载案例失败："+e.message,"err")}
+}
+async function compareWith(caseId){
+  await compareDialog(caseId);
+}
+async function runCompare(){
+  let a=document.getElementById("cmpA").value,b=document.getElementById("cmpB").value;
+  let box=document.getElementById("cmpResult");
+  box.textContent="对比中…";
+  try{
+    let r=await fetch("/api/cases/compare?a="+encodeURIComponent(a)+"&b="+encodeURIComponent(b));
+    let j=await readJson(r);
+    if(j.error){box.textContent=j.error;return}
+    box.textContent=j.markdown||JSON.stringify(j.compare,null,1);
+  }catch(e){box.textContent="对比失败："+e.message}
+}
+
+// ── W6：访谈 LLM 分析（服务端未启用外部模型时返回 403）──
+async function analyzeInterview(){
+  let text=(document.getElementById("interviewText")||{}).value||"";
+  if(!text.trim()){toast("请先粘贴访谈记录","err");return}
+  let btn=document.getElementById("btnAnalyze");
+  btn.disabled=true;btn.innerHTML='<span class="loading"></span>分析中…';
+  try{
+    let r=await fetch("/api/interview/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:text})});
+    let j=await readJson(r);
+    if(r.status===403){toast(j.error||"外部模型未启用：需服务端 LLM_ENABLED=1 并勾选","err");return}
+    if(j.error){toast(j.error,"err");return}
+    let a=j.analysis||{};
+    let box=document.getElementById("interviewAnalysis");
+    box.style.display="block";
+    box.innerHTML=`<b>访谈分析完成</b>：记录 ${(j.records||[]).length} 条 · 证据 ${(a.evidence||[]).length||0} 条 · 待核线索 ${(a.control_gaps||[]).length||0} 条`+
+      `<div class="hint" style="margin-top:4px">分析结果仅作待核线索，缺陷等级仍由引擎按证据判定。</div>`;
+    toast("访谈分析完成","ok");
+  }catch(e){toast("分析失败："+e.message,"err")}
+  finally{btn.disabled=false;btn.textContent="分析访谈（LLM）"}
+}
+
+// ── W6：草稿自动保存/恢复（localStorage，110+ 题刷新不丢）──
+const DRAFT_KEY="ic_draft_v2";
+let _draftTimer=null,_draftDirty=false;
+function _val(id){let e=document.getElementById(id);return e?e.value:""}
+function _checked(name){return Array.from(document.querySelectorAll(`input[name=${name}]:checked`)).map(c=>c.value)}
+function _collectDraft(){
+  let d={v:2,saved_at:new Date().toISOString(),
+    company:_val("company"),main_business:_val("main_business"),business_type:_val("business_type"),
+    employee_count:_val("employee_count"),annual_revenue:_val("annual_revenue"),org_structure:_val("org_structure"),
+    platforms:_checked("platforms"),markets:_checked("markets"),
+    has_existing_system:!!(document.querySelector("input[name=has_existing_system]")||{}).checked,
+    questionnaire:{},input_materials:{},interviewText:_val("interviewText"),
+    hitl:!!(document.getElementById("hitlToggle")||{}).checked,
+    llm:!!(document.getElementById("llmToggle")||{}).checked,
+    domains:_checked("check_domains")};
+  document.querySelectorAll("select[name^='q_']").forEach(e=>{if(e.value)d.questionnaire[e.name.slice(2)]=e.value;});
+  document.querySelectorAll("textarea[name^='input_']").forEach(e=>{
+    if(e.value.trim())d.input_materials[e.getAttribute("name").slice(6)]=e.value;
+  });
+  return d;
+}
+function saveDraft(){
+  try{localStorage.setItem(DRAFT_KEY,JSON.stringify(_collectDraft()));_draftDirty=false;}catch(e){}
+}
+function scheduleDraft(){
+  _draftDirty=true;clearTimeout(_draftTimer);_draftTimer=setTimeout(saveDraft,800);
+}
+function _setVal(id,v){let e=document.getElementById(id);if(e&&v!==undefined&&v!==null){e.value=v;}}
+function restoreDraft(){
+  let raw=null;try{raw=localStorage.getItem(DRAFT_KEY);}catch(e){}
+  if(!raw)return false;
+  let d=null;try{d=JSON.parse(raw);}catch(e){return false;}
+  if(!d||d.v!==2)return false;
+  ["company","main_business","business_type","employee_count","annual_revenue","org_structure","interviewText"].forEach(k=>_setVal(k,d[k]));
+  (d.platforms||[]).forEach(v=>{let c=document.querySelector(`input[name=platforms][value="${v}"]`);if(c)c.checked=true;});
+  (d.markets||[]).forEach(v=>{let c=document.querySelector(`input[name=markets][value="${v}"]`);if(c)c.checked=true;});
+  let hs=document.querySelector("input[name=has_existing_system]");if(hs)hs.checked=!!d.has_existing_system;
+  Object.keys(d.questionnaire||{}).forEach(k=>{let e=document.querySelector(`select[name='q_${k}']`);if(e)e.value=d.questionnaire[k];});
+  Object.keys(d.input_materials||{}).forEach(k=>{let e=document.querySelector(`textarea[name='input_${k}']`);if(e)e.value=d.input_materials[k];});
+  let ht=document.getElementById("hitlToggle");if(ht)ht.checked=!!d.hitl;
+  let lt=document.getElementById("llmToggle");if(lt&&LLM_SERVER_ENABLED)lt.checked=!!d.llm;
+  if(Array.isArray(d.domains)&&d.domains.length){
+    document.querySelectorAll("input[name=check_domains]").forEach(c=>{
+      let on=d.domains.includes(c.value);c.checked=on;_toggleDomain(c.value,on);
+    });
+  }
+  updateCounters();
+  toast("已恢复上次草稿（"+(d.saved_at||"").slice(0,16).replace("T"," ")+"）","ok");
+  return true;
+}
+function clearDraft(){
+  if(!confirm("确认清空本机草稿？已填内容不会被删除。"))return;
+  try{localStorage.removeItem(DRAFT_KEY);}catch(e){}
+  _draftDirty=false;
+  toast("草稿已清空","ok");
+}
+
 renderSteps();renderTabs();updateCounters();loadPending();showWizard(1);
 // 问卷/检查域变化时实时刷新覆盖率
 document.addEventListener("change",e=>{
   if(e.target&&(e.target.matches("select[name^='q_']")||e.target.matches("input[name=check_domains]")))updateCounters();
 });
+// W6：草稿自动保存 + 离开提示
+if(!restoreDraft())updateCounters();
+document.addEventListener("input",e=>{if(e.target&&e.target.closest&&e.target.closest(".col.left"))scheduleDraft();});
+document.addEventListener("change",e=>{if(e.target&&e.target.closest&&e.target.closest(".col.left"))scheduleDraft();});
+window.addEventListener("beforeunload",e=>{if(_draftDirty){e.preventDefault();e.returnValue="";}});
 </script>
 </body></html>"""
 

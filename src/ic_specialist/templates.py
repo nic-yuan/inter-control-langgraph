@@ -451,6 +451,76 @@ def _scoped_domain_info(domains: List[str], stats: Dict[str, Any]) -> tuple:
     return names, rules
 
 
+def _engine_version(fallback: str = "2.5.0") -> str:
+    """当前引擎版本（读 src.config.APP_VERSION，失败回退固定值）。"""
+    try:
+        from src.config import APP_VERSION
+        return str(APP_VERSION or fallback)
+    except Exception:
+        return fallback
+
+
+def _llm_usage(result: Dict[str, Any]):
+    """返回 (是否调用外部模型, 模型名)。
+
+    顶部 use_llm 优先（未封印结果），其次 summary.use_llm（封印后的信封）。
+    报告必须能回答"这次结论是不是外部模型参与产生的、材料有没有出过域"。
+    """
+    used = result.get("use_llm")
+    if used is None:
+        used = (result.get("summary") or {}).get("use_llm")
+    used = bool(used)
+    model = ""
+    if used:
+        try:
+            from src.config import llm_model_name
+            model = llm_model_name() or ""
+        except Exception:
+            model = ""
+    return used, model
+
+
+def render_report_metadata(result: Dict[str, Any]) -> List[str]:
+    """报告「生成元数据」附录：引擎版本 / 生成时间 / 外部模型与数据出境披露。"""
+    from datetime import datetime
+
+    version = _engine_version()
+    generated_at = result.get("generated_at") or datetime.now().isoformat(timespec="seconds")
+    used, model = _llm_usage(result)
+    lines = ["## 生成元数据", ""]
+    lines.append(f"- **引擎版本**：v{version}（内控专项检查确定性规则引擎）")
+    lines.append(f"- **生成时间**：{generated_at}")
+    if used:
+        lines.append("- **外部模型**：已调用"
+                     + (f"（{model}）" if model else "")
+                     + "；部分材料已发送至外部 API（调用留痕见 `logs/llm_calls.jsonl`），"
+                       "与结论相关的定级仍由本地规则引擎给出")
+        lines.append("- **数据出境披露**：本次检查的部分材料已发送至外部 API；"
+                     "对外提供本报告前，请确认已具备相应数据出境授权并完成脱敏审查。")
+    else:
+        lines.append("- **外部模型**：未调用（全部结论由本地规则引擎生成，材料未出本机）")
+        lines.append("- **数据出境披露**：本次未调用外部模型，企业材料未出本机。")
+    lines.append("")
+    return lines
+
+
+def render_report_signoff() -> List[str]:
+    """报告「签署页」附录：编制 / 复核 / 批准三栏留空，由人工签署后生效。"""
+    return [
+        "## 签署页",
+        "",
+        "| 角色 | 姓名 / 签字 | 日期 |",
+        "|---|---|---|",
+        "| 编制人 |  |  |",
+        "| 复核人 |  |  |",
+        "| 批准人 |  |  |",
+        "",
+        "> 本页由人工签署后生效；未经编制、复核、批准签署的报告不得作为正式交付件。",
+        "> 本报告由智能体起草，签署人对报告内容与结论负责。",
+        "",
+    ]
+
+
 def render_report_markdown(result: Dict[str, Any]) -> str:
     scope = result.get("scope", {})
     defects = result.get("defect_table", [])
@@ -568,6 +638,11 @@ def render_report_markdown(result: Dict[str, Any]) -> str:
                 "请由检查人员逐项确认后补充明确结论。",
                 "",
             ]
+    # ---- 报告元数据 + 签署页（W6-A 附录，不占正文章节号）----
+    # 交付件必须自描述"谁生成的、什么时候、材料有没有出域"，并留出人工签署位；
+    # 用不带序号的附录标题，避免打乱正文章节编号断言与阅读顺序。
+    lines += render_report_metadata(result)
+    lines += render_report_signoff()
     lines.append("---")
     lines.append(render_guardrails_block(result))
     return "\n".join(lines)
