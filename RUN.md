@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，566 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，631 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -122,6 +122,11 @@ CSRF 头。容器部署与反代见 `DEPLOYMENT_GUIDE.md`。
 问卷由插件题库动态生成并按检查域分组；可勾选检查域做专项检查，
 可加载行业预填模板（自动带上建议的检查域与归一化答案）。
 
+> **结果区（2.3.0 起）**：产出物按「方案与底稿 / 结论与整改 / 声明与跟踪 / 量化与质量」
+> 分组导航；右侧有标题目录锚点；工具条支持复制、下载 `.md`、下载 Word、打印本篇与
+> A−/A+ 字号调整。单篇下载走 `/api/export/<case_id>/doc/<doc_key>`，与整份报告共用
+> 同一套 Markdown/Word 渲染器。
+
 > **生产形态（2.2.0 起）**：默认 `WSGI_SERVER=waitress`，用 waitress 多线程 WSGI 服务器，
 > 不再用 Flask 内置服务器对外服务；只有显式 `WSGI_SERVER=flask`（或 `dev`/`development`）
 > 才走开发服务器。镜像构建 / 容器启动 / waitress 路径**本机未实测**，详见 §2E 与
@@ -184,7 +189,7 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 
 ## 4. API
 
-工作台共 **26 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口 + W2（2.2.0）新增 2 条异步进度入口。
+工作台共 **27 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口 + W2（2.2.0）新增 2 条异步进度入口 + W3（2.3.0）新增 1 条单篇文档导出。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -205,6 +210,7 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 | DELETE | `/api/cases/<id>` | 删除案例 |
 | GET | `/api/cases/compare?a=&b=` | 两期对比（整改跟踪） |
 | GET | `/api/export/<case_id>?format=word` 或 `html` | 导出 Word / 打印版 HTML |
+| GET | `/api/export/<case_id>/doc/<doc_key>?format=md` 或 `docx` | **W3**：单篇文档导出（结果区导航用）；未知/未生成 key → 404，不支持格式 → 400 |
 | POST | `/api/parse` | 上传文件解析并匹配输入材料字段 |
 | POST | `/api/evidence/<case_id>` | 上传证据 |
 | GET | `/api/evidence/<case_id>` | 列出证据 |
@@ -222,17 +228,18 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 566 passed / 1 skipped / 504 subtests（30 个测试文件）
+python -m pytest tests -q              # 631 passed / 1 skipped / 504 subtests（33 个测试文件）
                                        # W1 前基线：422 passed / 1 skipped / 504 subtests（23 个测试文件）
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 python scripts/e2e_check.py            # 端到端 7 场景不变式校验
 python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 exit 1）
 ```
 
-分层：共 **30 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
+分层：共 **33 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
 `test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`；
 W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wizard` 向导与进度 /
-`test_w21_logging` 日志轮转）——
+`test_w21_logging` 日志轮转；W3 新增 3 个 W22 守门文件：`test_w22_schema_audit` 契约审计 /
+`test_w22_doc_export` 单篇导出 / `test_w22_result_ui` 结果区与进度计数）——
 `test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
 `test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、`test_w12_semantics`、

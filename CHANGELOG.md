@@ -5,6 +5,50 @@
 
 ---
 
+## [2.3.0] - 2026-11-20
+
+W3「契约与结果区」。核心判断：**能出文档不等于能复核**——2.2.0 之前 14 份 Schema 只有
+2 份在运行时校验；产出物在页面上是 14 个平铺标签，不能按文档定位、复制或单篇导出。
+本轮把契约接到图与引擎两条出口，结果区改为分组导航 + 目录 + 单篇导出。
+
+### 新增（Added）
+
+- **Schema 全量校验接线**：新增 `src/guardrails/schema_audit.py`；图路径 `_assemble` 与
+  引擎 `run_specialist_check` 出口都附着 `guardrails.schema_audit`（`specialist_result`
+  信封 + 每条缺陷按 `defect_item` 真校验；无生产者或对象不同的契约逐份 `skip` + `reason`，
+  skip 不计通过）。
+- **信封修正**：图路径 `status` 不再恒为 `"ok"`，按 `input_sufficiency.can_conclude`
+  判 `ok` / `insufficient`；确定性引擎路径首次产出合法 `specialist_result` 信封。
+- **结果区重构**：14 篇产出物改为左侧分组导航（方案与底稿 / 结论与整改 / 声明与跟踪 /
+  量化与质量）+ 标题目录锚点 + 文档工具条（复制 / 下载 `.md` / 下载 Word / 打印本篇 /
+  A− A+）；正文默认 13px、可 0.8–1.6 倍缩放，阅读宽度自适应。
+- **单篇导出**：`GET /api/export/<case_id>/doc/<doc_key>?format=md|docx`（复用同一
+  Markdown/Word 渲染器；中文文件名用 RFC 5987 编码，避免 WSGI header 乱码）；
+  新增 `src/exporters/doc_export.py`（14 篇标题/顺序、单篇 md/docx、文件名净化）。
+  `word_exporter` 增加 `include_cover` / `titles` 两个 keyword-only 参数（默认行为不变）。
+- **进度可观测**：`/api/check/progress` 返回 `events_count` 与 `nodes_done`（验收 R8）。
+- 页面摘要显示「契约校验 X/Y · 跳过 Z」。
+
+### 变更（Changed）
+
+- 版本号 `APP_VERSION` 升至 **2.3.0**（页面、`/healthz`、`/api/status` 同步）。
+- 结果区不再使用平铺的 `.tab` 标签；旧 `#tabs` 容器保留但隐藏（兼容旧脚本）。
+
+### 未实测 / 已知
+
+- `risk_dashboard` 契约目前没有完整生产者，审计中记 `skip`（不伪造通过），待 W4+ 补生产者。
+- 信封是严格白名单：以后新增结果顶层字段必须同步 `specialist_result.schema.json`，
+  否则会被静默丢弃（已在 BACKLOG 登记）。
+
+### 测试（Tests）
+
+- 新增 3 个守门文件：`test_w22_schema_audit`（34 项）、`test_w22_doc_export`（25 项）、
+  `test_w22_result_ui`（6 项）。
+- **全量回归**：**631 passed / 1 skipped / 504 subtests / 0 failed（33 个测试文件）**；
+  e2e 7/7；`g0_check` 10/10。
+
+---
+
 ## [2.2.0] - 2026-11-19
 
 W2「可部署 + 可运维」。核心判断：**能跑通不等于能上线**——2.1.0 把安全默认值收紧了，

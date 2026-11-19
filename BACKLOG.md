@@ -1,7 +1,30 @@
 # 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
 > 只记**还没做**的。已完成的在 `ACCEPTANCE.md`、`CHANGELOG.md` 与 git 历史里。
-> 最后更新：2026-11-19（W2 / 2.2.0 后）
+> 最后更新：2026-11-20（W3 / 2.3.0 后）
+
+---
+
+## W3（2.3.0，2026-11-20）已完成 —— 供回溯，勿重复做
+
+- **Schema 全量校验接线（W3-A）**：新增 `src/guardrails/schema_audit.py`；图路径
+  `_assemble` 与引擎 `run_specialist_check` 出口都附着 `guardrails.schema_audit`
+  （`specialist_result` 信封 + 逐条 `defect_item` 真校验；无生产者/对象不同的契约逐份
+  `skip` + `reason`，skip 不计通过）；图路径 `status` 不再恒 `"ok"`，按
+  `input_sufficiency.can_conclude` 判 `ok/insufficient`；引擎路径首次有合法信封。
+  守门：`tests/test_w22_schema_audit.py`（34 项）。
+- **结果区重构（W3-B）**：14 篇产出物改为左侧分组导航 + 标题目录锚点 + 文档工具条
+  （复制 / 下载 `.md` / 下载 Word / 打印本篇 / A−A+）；正文 13px 可缩放。
+  单篇导出 `GET /api/export/<case_id>/doc/<doc_key>?format=md|docx`，与整份报告共用
+  Markdown/Word 渲染器（中文文件名 RFC 5987 编码）。守门：
+  `tests/test_w22_doc_export.py`（25 项）、`tests/test_w22_result_ui.py`（6 项）。
+- **进度可观测（R8）**：`/api/check/progress` 返回 `events_count` / `nodes_done`。
+
+### W3 已知缺口
+
+- `risk_dashboard` 契约无完整生产者，审计中记 `skip`（不伪造通过），待 W4+ 补生产者。
+- **信封白名单风险**：`specialist_result` 是 `additionalProperties:false`，新增结果顶层字段
+  必须同步 `schemas/specialist_result.schema.json`，否则会被审计器静默丢弃。
 
 ---
 
