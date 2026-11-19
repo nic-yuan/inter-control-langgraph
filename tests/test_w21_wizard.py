@@ -23,10 +23,11 @@ class TestWizardPage(unittest.TestCase):
         self.assertIn("/api/check/start", page)
         self.assertIn("_pollProgress", page)
 
-    def test_02_版本升到2_2_0(self):
-        self.assertEqual(C.APP_VERSION, "2.2.0")
+    def test_02_版本随发布前进(self):
+        ver = tuple(int(x) for x in C.APP_VERSION.split("."))
+        self.assertGreaterEqual(ver, (2, 2, 0), "版本不得低于 W2 的 2.2.0")
         page = w.app.test_client().get("/").get_data(as_text=True)
-        self.assertIn("2.2.0", page)
+        self.assertIn(C.APP_VERSION, page)
         self.assertNotIn("__APP_VERSION__", page)
 
     def test_03_create_app工厂可用(self):

@@ -29,8 +29,9 @@ from pathlib import Path
 from typing import Dict, Optional
 
 # 应用版本号：W1 起对外统一的版本口径（RUN.md / /api/status / CHANGELOG 都用它）
-# 2.1.0 = W1 安全止血；2.2.0 = W2 数据治理 + 部署形态 + 填写向导
-APP_VERSION = "2.2.0"
+# 2.1.0 = W1 安全止血；2.2.0 = W2 数据治理 + 部署形态 + 填写向导；
+# 2.3.0 = W3 Schema 全量校验 + 结果区重构
+APP_VERSION = "2.3.0"
 
 logger = logging.getLogger(__name__)
 

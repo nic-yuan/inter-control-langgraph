@@ -5,7 +5,7 @@ Word 报告导出 — python-docx 生成格式化 .docx
 """
 
 import io
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from docx import Document
 from docx.shared import Pt, Inches, Cm, RGBColor
@@ -36,6 +36,9 @@ def export_to_word(
     docs: Dict[str, str],
     summary: Dict[str, Any],
     company: str = "",
+    *,
+    include_cover: bool = True,
+    titles: Optional[Dict[str, str]] = None,
 ) -> bytes:
     """
     将 12 类输出文档导出为一份 .docx 文件。
@@ -44,6 +47,12 @@ def export_to_word(
         docs: {doc_key: markdown_text}
         summary: 检查摘要 (findings, major, important, general, effectiveness)
         company: 公司名称
+        include_cover: 是否生成整份报告的封面（标题/公司/摘要表）。默认 True，
+            保持既有"整份报告导出"行为不变；单篇文档导出传 False，避免把
+            整份报告的摘要与公司名带进单篇文件（W3-B 单篇导出）。
+        titles: 可选的 {doc_key: 章节标题} 覆盖，同时决定渲染哪些章节及其顺序。
+            默认 None = 使用内置 13 章标题（整份报告）；单篇导出用它只渲染
+            指定一篇，并支持内置映射里没有的产出物（如 quality 质量评分）。
 
     Returns:
         .docx 文件 bytes
@@ -57,15 +66,21 @@ def export_to_word(
     style.paragraph_format.line_spacing = 1.5
     style.paragraph_format.space_after = Pt(4)
 
-    # 封面
-    _add_cover(doc, summary, company)
+    # 封面（整份报告才需要；单篇导出跳过，防止 summary 污染）
+    if include_cover:
+        _add_cover(doc, summary, company)
 
     # 逐章导出
-    for key, title in _DOC_TITLES.items():
+    first_section = True
+    for key, title in (titles or _DOC_TITLES).items():
         content = docs.get(key, "")
         if not content or content == "（未生成）":
             continue
-        doc.add_page_break()
+        # 整份报告：每章前分页（封面之后必须换页，行为与既有版本一致）；
+        # 单篇导出（include_cover=False）：首篇前不分页，避免文件开头多一张空白页。
+        if include_cover or not first_section:
+            doc.add_page_break()
+        first_section = False
         h = doc.add_heading(title, level=1)
         h.alignment = WD_ALIGN_PARAGRAPH.LEFT
         _add_markdown_content(doc, content)

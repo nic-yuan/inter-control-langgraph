@@ -1169,4 +1169,8 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
     }
     if not case.get("has_existing_system", True):
         result["ic_system_doc"] = build_ic_system(case)
-    return result
+    # W3-A：确定性引擎出口同样要交出合法 specialist_result 信封 + Schema 审计。
+    # 引擎此前完全没有信封字段（输出类型/版本/状态/摘要/文档都缺），
+    # 下游无法用契约校验它，只能靠字段名硬编码读取。
+    from src.guardrails.schema_audit import attach_audit
+    return attach_audit(result)

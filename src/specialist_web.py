@@ -187,6 +187,7 @@ def _run_check_task(task_id: str, case: Dict[str, Any], use_llm: bool) -> None:
             "llm_used": bool(s.get("use_llm", use_llm)),
         }
         summary.update(_score_summary(out))
+        summary["schema_checks"] = _schema_summary(out)
         case_id = _store.save_case(case, {"summary": summary, **out}, docs)
         _task_set(task_id, status="done", step=8, phase="done",
                   elapsed_s=round(time.time() - started, 2),
@@ -619,6 +620,18 @@ def _form_use_llm(form) -> bool:
     return bool(asked and C.llm_enabled())
 
 
+def _schema_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """从结果里提取 Schema 审计摘要（W3）：页面/接口都能看到契约校验结果。"""
+    audit = ((result or {}).get("guardrails") or {}).get("schema_audit") or {}
+    return {
+        "checked": int(audit.get("checked") or 0),
+        "passed": int(audit.get("passed") or 0),
+        "failed": int(audit.get("failed") or 0),
+        "skipped": int(audit.get("skipped") or 0),
+        "envelope_status": audit.get("envelope_status") or "",
+    }
+
+
 def _docs_html(docs: Dict[str, str]) -> Dict[str, str]:
     """把 Markdown 产出物渲染成 HTML（页面/打印共用同一渲染器）。"""
     out = {}
@@ -653,6 +666,7 @@ def api_check():
                 "llm_used": bool(s.get("use_llm", use_llm)),
             }
             summary.update(_score_summary(out))
+            summary["schema_checks"] = _schema_summary(out)
             # 持久化
             case_id = _store.save_case(case, {"summary": summary, **out}, docs)
             return jsonify({"summary": summary, "docs": docs,
@@ -677,6 +691,7 @@ def api_check():
         "llm_used": False,
     }
     summary.update(_score_summary(result, docs))
+    summary["schema_checks"] = _schema_summary(result)
     # 持久化
     case_id = _store.save_case(case, result, docs)
     return jsonify({"summary": summary, "docs": docs,
@@ -711,6 +726,9 @@ def api_check_progress(task_id):
         return jsonify({"error": "任务不存在或已过期"}), 404
     payload = {k: task.get(k) for k in
                ("status", "step", "node", "phase", "elapsed_s", "error")}
+    events = task.get("events") or []
+    payload["events_count"] = len(events)
+    payload["nodes_done"] = len({e.get("node") for e in events if e.get("phase") == "done"})
     if task.get("status") == "done":
         payload["result"] = task.get("result")
     return jsonify(payload)
@@ -779,6 +797,7 @@ def api_check_hitl_resume():
         # 页面用同一个渲染器显示产出物（此前 HITL 完成路径没有 docs_html，
         # 前端只能退回原始 Markdown）
         run["result"]["docs_html"] = _docs_html(run["result"].get("docs") or {})
+        run["result"].setdefault("summary", {})["schema_checks"] = _schema_summary(run["result"])
         run["case_id"] = case_id
     return jsonify(run)
 
@@ -1005,6 +1024,59 @@ def api_export(case_id):
         # 返回打印友好的 HTML 页面（用户可浏览器 Ctrl+P → 保存PDF）
         return Response(_build_print_html(docs, summary, company), mimetype="text/html")
     return jsonify({"error": "不支持的格式"}), 400
+
+
+@app.route("/api/export/<case_id>/doc/<doc_key>")
+def api_export_doc(case_id, doc_key):
+    """单篇文档导出（W3）：`?format=md|docx`。
+
+    结果区左侧导航的「下载 .md / 下载 Word」走这里；仍是同一套 Markdown/Word
+    渲染器，不另起一套导出实现。
+    """
+    case = _store.get_case(case_id)
+    if not case:
+        return jsonify({"error": "案例不存在"}), 404
+    docs = case.get("docs_json") or {}
+    try:
+        from src.exporters.doc_export import (export_single_doc_word,
+                                              single_doc_filename,
+                                              single_doc_markdown)
+    except Exception as e:
+        app.logger.warning("单篇导出模块不可用: %s", e)
+        return jsonify({"error": "单篇导出模块不可用"}), 503
+    try:
+        md = single_doc_markdown(docs, doc_key)
+    except KeyError:
+        return jsonify({"error": f"未知或未生成的文档：{doc_key}"}), 404
+    fmt = (request.args.get("format") or "md").lower()
+    if fmt in ("md", "markdown"):
+        name = single_doc_filename(case_id, doc_key, ".md")
+        # 不能用 Response(headers={"Content-Disposition": '...中文...'})：
+        # WSGI header 只允许 latin-1，中文文件名会在真实 HTTP 服务上抛 UnicodeEncodeError。
+        # send_file(as_attachment=True, download_name=...) 会生成 ASCII fallback +
+        # RFC 5987 的 filename*=UTF-8''…，浏览器可正确下载中文名。
+        return send_file(
+            io.BytesIO(md.encode("utf-8")),
+            mimetype="text/markdown",
+            as_attachment=True,
+            download_name=name,
+        )
+    if fmt in ("docx", "word"):
+        result = case.get("result_json") or {}
+        summary = result.get("summary") or {}
+        company = case.get("company", "")
+        try:
+            blob = export_single_doc_word(docs, doc_key, summary, company)
+        except ImportError:
+            return jsonify({"error": "Word 导出依赖不可用（缺少 python-docx）"}), 503
+        name = single_doc_filename(case_id, doc_key, ".docx")
+        return send_file(
+            io.BytesIO(blob),
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            as_attachment=True,
+            download_name=name,
+        )
+    return jsonify({"error": "不支持的格式（md / docx）"}), 400
 
 
 def _build_print_html(docs, summary, company):
@@ -1247,11 +1319,30 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 .wizard-nav .hint{flex:1;text-align:center}
 .wizard-nav button{margin-top:0;padding:7px 16px}
 .dot.active{background:#f59e0b;box-shadow:0 0 0 3px #fef3c7}
+/* ---- 2.3.0 W3：结果区（分组导航 + 目录 + 单篇工具条） ---- */
+.result-layout{display:flex;gap:12px;align-items:flex-start}
+.result-nav{flex:0 0 150px;border-right:1px solid #e5e7eb;padding-right:8px;position:sticky;top:0;max-height:560px;overflow:auto}
+.result-nav .rgroup{font-size:11px;color:#9ca3af;margin:10px 0 4px;font-weight:600}
+.result-nav .ritem{display:block;width:100%;text-align:left;background:none;color:#374151;border:0;padding:5px 8px;border-radius:6px;font-size:12px;cursor:pointer;margin:1px 0}
+.result-nav .ritem:hover{background:#f1f5f9}
+.result-nav .ritem.active{background:#0c447c;color:#fff}
+.result-nav .ritem.missing{color:#cbd5e1}
+.result-main{flex:1;min-width:0}
+.doc-toolbar{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.doc-toolbar .doc-title{font-size:13px;font-weight:600;color:#0c447c}
+.doc-toolbar .spacer{flex:1}
+.doc-toolbar button{margin-top:0;padding:3px 8px;font-size:11px}
+.doc-body-wrap{display:flex;gap:10px;align-items:flex-start}
+.toc{flex:0 0 132px;font-size:11px;max-height:520px;overflow:auto;border-left:1px solid #f1f5f9;padding-left:8px;display:none}
+.toc a{display:block;color:#64748b;text-decoration:none;padding:2px 0;line-height:1.4}
+.toc a:hover{color:#0c447c}
+.doc.rendered{font-size:var(--doc-font,13px)}
 @media (max-width:1180px){.wrap{flex-wrap:wrap}.left,.right{max-height:none;flex:1 1 100%}.mid{flex:1 1 100%}}
 @media print{
-  header,#pendingBanner,.col.left,.col.mid,#exportBar,#tabs,#evidencePanel,#hitlPanel,.run-bar{display:none!important}
+  header,#pendingBanner,.col.left,.col.mid,#exportBar,#resultNav,#docToolbar,#toc,#tabs,#evidencePanel,#hitlPanel,.run-bar,.wizard-nav{display:none!important}
   .wrap{display:block;padding:0}.col{border:0;padding:0;max-height:none!important;overflow:visible!important}
   .col.right{max-height:none!important;overflow:visible!important}
+  .result-layout,.result-main,.doc-body-wrap{display:block}
   .doc{max-height:none!important;overflow:visible!important;border:0;padding:0}
   .doc.rendered table{page-break-inside:auto}.doc.rendered tr{page-break-inside:avoid}
 }
@@ -1433,8 +1524,26 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <span id="caseIdLabel" style="font-size:10px;color:#9ca3af;align-self:center;margin-left:auto"></span>
     </div>
     <div id="summary" class="sum" style="display:none"></div>
-    <div class="tabs" id="tabs"></div>
-    <div id="doc" class="doc">填写左侧基础信息和上传文件/访谈记录后，点击「开始专项检查」。</div>
+    <div id="resultLayout" class="result-layout">
+      <nav id="resultNav" class="result-nav"></nav>
+      <div class="result-main">
+        <div id="docToolbar" class="doc-toolbar" style="display:none">
+          <span id="docTitle" class="doc-title"></span>
+          <span class="spacer"></span>
+          <button type="button" class="small" onclick="docCopy()">复制</button>
+          <button type="button" class="small" onclick="docDownload('md')">下载 .md</button>
+          <button type="button" class="small" onclick="docDownload('docx')">下载 Word</button>
+          <button type="button" class="small" onclick="printDoc()">打印本篇</button>
+          <button type="button" class="small" onclick="docFont(-1)">A−</button>
+          <button type="button" class="small" onclick="docFont(1)">A+</button>
+        </div>
+        <div class="doc-body-wrap">
+          <div id="toc" class="toc"></div>
+          <div id="doc" class="doc">填写左侧基础信息和上传文件/访谈记录后，点击「开始专项检查」。</div>
+        </div>
+      </div>
+    </div>
+    <div id="tabs" style="display:none"></div>
     <div id="evidencePanel" style="display:none;margin-top:10px;border-top:1px solid #e5e7eb;padding-top:10px">
       <h3 style="display:flex;justify-content:space-between;align-items:center">证据管理 <button type="button" class="small" onclick="showEvidenceUpload()">+ 上传证据</button></h3>
       <div id="evidenceList" style="font-size:12px"></div>
@@ -1446,12 +1555,14 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 <script>
 const STEPS=[["S0","立项与范围"],["S1","了解与资料"],["S2","风险识别"],["S3","控制测试"],
   ["S4","缺陷认定"],["S5","整改建议"],["S6","整改验证"],["S7","检查报告"],["S8","从零建制度"]];
-const DOCS=[["scope","检查方案"],["rcm","风险控制矩阵"],["walkthrough","穿行测试"],["sampling","抽样记录"],
-  ["defect_table","缺陷认定表"],["remediation","整改建议书"],["verification","验证报告"],
-  ["report","检查报告"],["mgmt_response","管理层回复"],["tracker","整改台账"],
-  ["ic_system","内控制度"],["policy","政策雷达"],
-  ["dashboard","量化看板"],["quality","质量评分"]];
-let _current="scope",_uploadedFiles=[],_currentCaseId=null;
+const DOC_GROUPS=[
+  ["方案与底稿",[["scope","检查方案"],["rcm","风险控制矩阵"],["walkthrough","穿行测试"],["sampling","抽样记录"]]],
+  ["结论与整改",[["defect_table","缺陷认定表"],["remediation","整改建议书"],["verification","验证报告"],["report","检查报告"]]],
+  ["声明与跟踪",[["mgmt_response","管理层回复"],["tracker","整改跟踪台账"],["policy","政策雷达"],["ic_system","内控制度"]]],
+  ["量化与质量",[["dashboard","量化看板"],["quality","质量评分"]]]
+];
+const DOCS=DOC_GROUPS.flatMap(g=>g[1]);
+let _current="scope",_uploadedFiles=[],_currentCaseId=null,_docScale=1.0;
 const LLM_SERVER_ENABLED = __LLM_ENABLED__;
 const AUTH_ENABLED = __AUTH_ENABLED__;
 const CSRF_TOKEN = (document.querySelector('meta[name="csrf-token"]')||{}).content||"";
@@ -1503,6 +1614,9 @@ function resetResult(){
   document.getElementById("evidenceList").innerHTML="";
   document.getElementById("hitlPanel").style.display="none";
   document.getElementById("llmStatus").textContent="";
+  let tb=document.getElementById("docToolbar");if(tb)tb.style.display="none";
+  let toc=document.getElementById("toc");if(toc){toc.style.display="none";toc.innerHTML="";}
+  let nav=document.getElementById("resultNav");if(nav)nav.innerHTML="";
   STEPS.forEach(([k])=>{let d=document.getElementById("dot-"+k);if(d)d.classList.remove("done")});
   let doc=document.getElementById("doc");
   doc.classList.remove("rendered");
@@ -1697,12 +1811,46 @@ function renderSteps(){
     `<div class="step"><span class="dot" id="dot-${k}"></span>${k} ${v}</div>`).join("");
 }
 function light(on){STEPS.forEach(([k],i)=>{if(i<=on)document.getElementById("dot-"+k).classList.add("done")})}
-function renderTabs(){
-  document.getElementById("tabs").innerHTML=DOCS.map(([k,v])=>
-    `<span class="tab ${k===_current?'active':''}" onclick="showDoc('${k}')">${v}</span>`).join("");
+function _docAvailable(k){
+  return !!((window._docs_html&&window._docs_html[k])||(window._docs&&window._docs[k]));
 }
-function showDoc(k){_current=k;renderTabs();
+function renderResultNav(){
+  let nav=document.getElementById("resultNav");
+  if(!nav)return;
+  let html="";
+  DOC_GROUPS.forEach(([gname,items])=>{
+    html+=`<div class="rgroup">${gname}</div>`;
+    items.forEach(([k,v])=>{
+      let cls="ritem"+(k===_current?" active":"")+(_docAvailable(k)?"":" missing");
+      html+=`<button type="button" class="${cls}" data-k="${k}" onclick="showDoc('${k}')">${v}</button>`;
+    });
+  });
+  nav.innerHTML=html;
+}
+// 兼容旧调用（_applyResult/_finishHitl 里调 renderTabs）
+function renderTabs(){renderResultNav();}
+function _buildToc(){
+  let el=document.getElementById("doc"),toc=document.getElementById("toc");
+  if(!el||!toc)return;
+  let hs=Array.from(el.querySelectorAll("h2,h3"));
+  if(hs.length<2){toc.style.display="none";toc.innerHTML="";return;}
+  let html="";
+  hs.forEach((h,i)=>{
+    let id="sec-"+(i+1); h.id=id;
+    let text=h.textContent.replace(/^[一二三四五六七八九十百]+、/,"").trim();
+    html+=`<a href="#${id}" style="padding-left:${h.tagName==="H3"?"10px":"0"}" onclick="event.preventDefault();document.getElementById('${id}').scrollIntoView({behavior:'smooth',block:'start'});return false;">${_esc(text)}</a>`;
+  });
+  toc.innerHTML=html; toc.style.display="block";
+}
+function showDoc(k){
+  _current=k;
+  renderResultNav();
+  let title=(DOCS.find(x=>x[0]===k)||[])[1]||k;
+  let tb=document.getElementById("docToolbar");
+  if(tb)tb.style.display=(window._docs_html||window._docs)?"flex":"none";
+  let dt=document.getElementById("docTitle");if(dt)dt.textContent=title;
   let el=document.getElementById("doc");
+  if(!el)return;
   if(window._docs_html&&window._docs_html[k]){
     el.classList.add("rendered");
     el.innerHTML=window._docs_html[k];
@@ -1713,6 +1861,32 @@ function showDoc(k){_current=k;renderTabs();
     el.classList.remove("rendered");
     el.textContent="（未生成）";
   }
+  el.style.setProperty("--doc-font",(13*_docScale).toFixed(1)+"px");
+  _buildToc();
+}
+function docCopy(){
+  let text=(window._docs&&window._docs[_current])||"";
+  if(!text){toast("当前文档为空","err");return}
+  let done=()=>toast("已复制到剪贴板","ok");
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(()=>_fallbackCopy(text,done));
+  }else{_fallbackCopy(text,done);}
+}
+function _fallbackCopy(text,done){
+  let ta=document.createElement("textarea");ta.value=text;document.body.appendChild(ta);
+  ta.select();try{document.execCommand("copy");done();}catch(e){toast("复制失败，请手动选择","err");}
+  ta.remove();
+}
+function docDownload(fmt){
+  if(!_currentCaseId){toast("请先运行检查","err");return}
+  window.location.href="/api/export/"+_currentCaseId+"/doc/"+encodeURIComponent(_current)+"?format="+fmt;
+}
+function printDoc(){window.print();}
+function docFont(delta){
+  _docScale=Math.min(1.6,Math.max(0.8,Math.round((_docScale+delta)*10)/10));
+  let el=document.getElementById("doc");
+  if(el)el.style.setProperty("--doc-font",(13*_docScale).toFixed(1)+"px");
+  toast("正文字号 "+Math.round(13*_docScale)+"px");
 }
 
 function handleDocFiles(files){
@@ -1844,7 +2018,9 @@ function _summaryHtml(s){
   let eff=s.effectiveness||"未评级";
   let effColor=eff==="有效"?"#0f6e56":eff==="一般"?"#92400e":"#dc2626";
   let llmBadge=s.llm_used?'<span class="badge warn">本次已调用外部模型</span>':'<span class="badge ok">未调用外部模型</span>';
-  return `公司：<b>${_esc(s.company||"")}</b> ｜ 有效性：<b style="color:${effColor}">${_esc(eff)}</b> ${llmBadge}<br>`+
+  let sc=s.schema_checks;
+  let schemaBadge=sc?` <span class="badge ${sc.failed?"warn":"ok"}">契约校验 ${sc.passed}/${sc.checked}${sc.failed?` · ${sc.failed} 失败`:""}${sc.skipped?` · 跳过 ${sc.skipped}`:""}</span>`:"";
+  return `公司：<b>${_esc(s.company||"")}</b> ｜ 有效性：<b style="color:${effColor}">${_esc(eff)}</b> ${llmBadge}${schemaBadge}<br>`+
     `发现 <b>${s.findings??0}</b> 项 → 重大 <b>${s.major??0}</b>/重要 <b>${s.important??0}</b>/一般 <b>${s.general??0}</b> ｜ `+
     `整改闭环 <b>${s.verification_closed??0}/${s.verification_total??0}</b> ｜ 政策待办 <b>${s.policy_count??0}</b> ｜ 内控制度：<b>${s.ic_built?"已生成":"不适用"}</b>`+
     `<div style="margin-top:6px;font-size:12px;color:#4b5563;border-top:1px dashed #d1d5db;padding-top:6px">`+

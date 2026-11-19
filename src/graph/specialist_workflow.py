@@ -897,7 +897,7 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
     # 附加 defect_table / scope 等明细是为了让 Critic 与人工审批清单能读到缺陷，
     # 原先只回 summary+docs 时安全层无法逐条复核。
     # 纯增量，现有调用方读 result["summary"] / result["docs"] 不受影响。
-    return {
+    result = {
         "output_type": "specialist_result",
         "schema_version": "1.0.0",
         "generated_at": _now_iso(),
@@ -934,6 +934,10 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "quality": quality,
         "dashboard": state_summary,
     }
+    # W3-A：Schema 全量校验接线。出信封前挂审计，并按 input_sufficiency.can_conclude
+    # 修正 status（此前恒为 "ok"，资料不足的结果也显示一切正常）。
+    from src.guardrails.schema_audit import attach_audit
+    return attach_audit(result)
 
 
 def _check_coverage(domains: Optional[List[str]] = None) -> Dict[str, Any]:
