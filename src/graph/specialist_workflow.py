@@ -503,6 +503,9 @@ def specialist_report(state: ComplianceCheckState) -> Dict[str, Any]:
         dash_summary = result["dashboard"]
     except Exception as e:      # 看板失败不得拖垮主流程
         logger.warning("量化看板生成失败：%s", e)
+    # 报告里必须披露"本次是否调用外部模型"：材料可能已发送至外部 API，
+    # 这是合规交付件的基本告知义务（W1-A3）。
+    result["use_llm"] = bool(state.get("use_llm"))
     report_md = render_report_markdown(result)
     # 构建管理层回复函 + 整改跟踪台账
     defects = state.get("defect_table", [])
@@ -677,6 +680,52 @@ def list_pending_runs() -> List[Dict[str, Any]]:
          "created_at": v.get("created_at"), "use_llm": v.get("use_llm", False)}
         for tid, v in meta.items() if v.get("status") == "interrupted"
     ]
+
+
+def get_pending_run(thread_id: str) -> Optional[Dict[str, Any]]:
+    """读取一个待确认运行的中断载荷（供工作台"继续确认"直接展示内容）。
+
+    没有它，"继续确认"只能盲批 —— 用户看不到自己在确认什么。
+    """
+    meta = _load_run_meta()
+    if thread_id not in meta:
+        return None
+    item = meta[thread_id]
+    out: Dict[str, Any] = {
+        "thread_id": thread_id,
+        "company": item.get("company", ""),
+        "created_at": item.get("created_at"),
+        "status": item.get("status"),
+        "interrupts": [],
+    }
+    if item.get("status") != "interrupted":
+        return out
+    try:
+        wf = create_specialist_workflow(hitl=True,
+                                        use_llm=bool(item.get("use_llm", False)))
+        snap = wf.get_state({"configurable": {"thread_id": thread_id}})
+        out["interrupts"] = _collect_interrupts(snap)
+    except Exception as e:  # 读取中断现场失败不得让待办列表崩掉
+        logger.warning("读取待确认现场失败（%s）：%s", thread_id, e)
+    return out
+
+
+def cancel_specialist_run(thread_id: str) -> bool:
+    """放弃一次待确认的运行：把元数据标记为 abandoned。
+
+    工作台"放弃本次"必须调用它，否则 pending 列表永远清不掉。
+    只标记状态、不删除 thread 的 checkpoint（保留可追溯，容量清理另做）。
+    """
+    meta = _load_run_meta()
+    if thread_id not in meta:
+        return False
+    if meta[thread_id].get("status") != "interrupted":
+        return False
+    meta[thread_id]["status"] = "abandoned"
+    meta[thread_id]["closed_at"] = _now_iso()
+    _save_run_meta(meta)
+    logger.info("HITL 运行已放弃：%s", thread_id)
+    return True
 
 
 def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any:

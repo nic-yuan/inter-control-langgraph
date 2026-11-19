@@ -17,6 +17,13 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.config import bootstrap  # noqa: E402
+
+# 先加载 .env（与其它脚本一致；本脚本本身不读 LLM 配置，但保持入口行为一致）
+bootstrap()
+
 DOCS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "src", "knowledge", "regulations", "docs", "应用指引")

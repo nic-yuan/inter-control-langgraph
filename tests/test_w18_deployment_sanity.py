@@ -126,7 +126,11 @@ class TestPortConsistency(unittest.TestCase):
     """I25：端口在应用、容器、反代、文档之间必须一致（8501）。"""
 
     def test_01_应用默认端口(self):
-        self.assertIn('os.getenv("PORT", "8501")', _read("src/specialist_web.py"))
+        """2.1.0 起端口收敛到 src/config.py 单一入口，应用只能通过 C.web_port() 取。"""
+        web = _read("src/specialist_web.py")
+        cfg = _read("src/config.py")
+        self.assertIn("C.web_port()", web, "应用未通过统一配置读取端口")
+        self.assertIn('env_int("PORT", 8501)', cfg, "config 默认端口必须为 8501")
 
     def test_02_容器与反代端口(self):
         self.assertIn('"8501:8501"', _read("docker-compose.yml"))

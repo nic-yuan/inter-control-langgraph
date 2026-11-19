@@ -12,6 +12,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from src.config import bootstrap
+
+# 先加载 .env，再导入会读取环境变量的模块（LLM key / 模型名等在 import 时求值）
+bootstrap()
+
 from src.ic_specialist.director import run_specialist_check
 from src.ic_specialist import templates as T
 from src.policy_radar import format_alerts

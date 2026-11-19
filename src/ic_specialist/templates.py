@@ -407,6 +407,29 @@ def _render_overview(result: Dict[str, Any],
             lines.append(f"  - 局限：{lim}")
         if not suff.get("can_conclude", True):
             lines.append("  - **因输入不足，本报告不给出「有效」结论；未发现缺陷不等于无缺陷。**")
+
+    # 生成方式与外部模型披露：交付件必须说明结论由什么产生、材料是否出过域
+    try:
+        from src.config import APP_VERSION as _VER
+    except Exception:
+        _VER = "2.1.0"
+    lines.append(f"- **生成方式**：内控专项检查引擎 v{_VER}（确定性规则）")
+    _llm_used = result.get("use_llm")
+    if _llm_used is None:
+        _llm_used = (result.get("summary") or {}).get("use_llm")
+    if _llm_used:
+        _model = ""
+        try:
+            from src.config import llm_model_name as _mn
+            _model = _mn()
+        except Exception:
+            pass
+        lines.append("- **外部模型**：已调用"
+                     + (f"（{_model}）" if _model else "")
+                     + "，部分材料已发送至外部 API，调用留痕见 `logs/llm_calls.jsonl`；"
+                       "与结论相关的定级仍由本地规则引擎给出")
+    else:
+        lines.append("- **外部模型**：未调用（全部结论由本地规则引擎生成，材料未出本机）")
     lines.append("")
     return lines
 

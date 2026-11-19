@@ -28,6 +28,11 @@ from typing import Any, Dict, List, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from src.config import bootstrap  # noqa: E402
+
+# 先加载 .env，再导入会读取环境变量的模块（LLM key / 模型名等在 import 时求值）
+bootstrap()
+
 from src.llm import deepseek_client as D  # noqa: E402
 from src.graph.specialist_llm_nodes import llm_rectification_node  # noqa: E402
 

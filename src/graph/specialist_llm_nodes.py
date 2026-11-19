@@ -17,6 +17,7 @@ from typing import Dict, List, Any, Optional
 
 from src.state import ComplianceCheckState
 from src.llm.deepseek_client import chat_json, chat_text, _DS_MODEL
+from src.llm.audit import llm_node
 from src.knowledge import (
     get_knowledge_for_business_type,
     get_risk_assessment_guide,
@@ -238,9 +239,11 @@ def _call_risk_llm(system_prompt: str, defects_text: str,
         extra = "\n\n【特别注意】请以务实的态度评估。只关注真正有实际影响的风险点。"
 
     try:
-        return chat_json([
-            {"role": "system", "content": system_prompt + extra},
-            {"role": "user", "content": f"""请复核以下缺陷认定结果，为每条缺陷补充白话风险解读。
+        # 审计留痕：标记为 S4 风险评估节点（并行线程各自带上下文）
+        with llm_node("S4 风险评估"):
+            return chat_json([
+                {"role": "system", "content": system_prompt + extra},
+                {"role": "user", "content": f"""请复核以下缺陷认定结果，为每条缺陷补充白话风险解读。
 
 【缺陷清单】
 {defects_text}
@@ -250,7 +253,7 @@ def _call_risk_llm(system_prompt: str, defects_text: str,
 （尤其不得把"重要"写成"重大"）。
 
 请按五步推理法分析，直接输出 JSON。"""},
-        ], temperature=0.2, max_tokens=4096)
+            ], temperature=0.2, max_tokens=4096)
     except Exception as e:
         logger.warning("LLM 风险评估（%s）失败: %s", perspective, e)
         return None
@@ -408,15 +411,17 @@ def llm_rectification_node(state: ComplianceCheckState) -> Dict[str, Any]:
     logger.info("LLM 整改增强：处理 %d 条整改措施", len(measures))
 
     try:
-        result = chat_json([
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"""请为以下整改措施补充成功标准、降级方案和里程碑。
+        # 审计留痕：标记为 S5 整改增强节点
+        with llm_node("S5 整改增强"):
+            result = chat_json([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"""请为以下整改措施补充成功标准、降级方案和里程碑。
 
 【整改措施清单】
 {measures_text}
 
 请按五步推理法分析，直接输出 JSON。"""},
-        ], temperature=0.2, max_tokens=4096)
+            ], temperature=0.2, max_tokens=4096)
 
         logger.info("LLM 整改增强完成：增强措施 %d 条",
                     len(result.get("enhanced_measures", [])))
@@ -577,11 +582,13 @@ def llm_followup_node(state: ComplianceCheckState) -> Dict[str, Any]:
     logger.info("LLM 报告润色：公司=%s，缺陷=%d，措施=%d", company, len(defect_table), len(measures))
 
     try:
-        report = chat_text(
-            [{"role": "system", "content": system_prompt},
-             {"role": "user", "content": user_msg}],
-            temperature=0.3, max_tokens=8192,
-        )
+        # 审计留痕：标记为 S7 报告润色节点
+        with llm_node("S7 报告润色"):
+            report = chat_text(
+                [{"role": "system", "content": system_prompt},
+                 {"role": "user", "content": user_msg}],
+                temperature=0.3, max_tokens=8192,
+            )
         logger.info("LLM 报告润色完成：%d 字", len(report))
         # W3：自由文本报告走不了结构化红线（R1 只管 defects[].basis），
         # 改为文本引用核验——LLM 润色最典型的失效就是编造制度名称与文号。
@@ -713,15 +720,17 @@ def llm_checklist_node(state: ComplianceCheckState) -> Dict[str, Any]:
     logger.info("LLM 清单生成：业务类型=%s", business_type)
 
     try:
-        result = chat_json([
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"""请为以下业务类型生成补充检查项。
+        # 审计留痕：标记为 S0 清单生成节点
+        with llm_node("S0 清单生成"):
+            result = chat_json([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"""请为以下业务类型生成补充检查项。
 
 业务信息：
 {scope_text}
 
 请按两步推理法：先分析核心流程和关键控制点 → 再设计检查项。直接输出 JSON。"""},
-        ], temperature=0.2, max_tokens=4096)
+            ], temperature=0.2, max_tokens=4096)
 
         logger.info("LLM 清单生成完成：访谈 %d 条 / 文件 %d 条",
                     len(result.get("interview_checklist", [])),

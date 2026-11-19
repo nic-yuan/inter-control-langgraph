@@ -11,12 +11,15 @@ DeepSeek LLM 客户端（OpenAI 兼容接口）
 
 import os
 import json
+import time
 from typing import Dict, List, Any, Optional, Tuple
 
 from openai import OpenAI
 
 from src.utils.logger import get_logger
 from src.knowledge.defect_grading import LOSS_UNQUANTIFIED
+# 审计是旁路：记录"哪个节点、多少字、哪个模型、耗时、成功与否"（2.1.0 · A3）
+from .audit import audit_llm_call, llm_node
 
 logger = get_logger(__name__)
 
@@ -71,6 +74,22 @@ def _get_client() -> OpenAI:
 DEFAULT_GATE_SCHEMA = "llm_analysis"
 
 
+def _prompt_chars(messages: List[Dict[str, str]]) -> int:
+    """统计送入模型的提示词字符数（审计留痕用：衡量数据出境规模）。"""
+    total = 0
+    for m in messages or []:
+        content = m.get("content", "") if isinstance(m, dict) else ""
+        if isinstance(content, str):
+            total += len(content)
+        elif content:
+            total += len(str(content))
+    return total
+
+
+def _elapsed_ms(started: float) -> int:
+    return int(round((time.perf_counter() - started) * 1000))
+
+
 def chat(
     messages: List[Dict[str, str]],
     *,
@@ -92,35 +111,43 @@ def chat(
         sanitize_tag: 边界标签名，用于区分多个不可信来源。
     """
     model = model or _default_model()
-    client = _get_client()
 
     msgs = messages
     if sanitize_user:
         msgs = _sanitize_messages(messages, tag=sanitize_tag)
 
-    resp = client.chat.completions.create(
-        model=model,
-        messages=msgs,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
-    # 【W17 实测修正】空内容必须当作失败，不能静默返回 ""。
-    # 真因（2026-10-14 真实模型实测发现）：deepseek-flash 默认开启思考，
-    # reasoning token **计入 max_tokens**；而 ARS 门 1 的消毒包裹
-    # （UNTRUSTED_DATA 边界声明）会让模型先花掉大量 token 解读这段声明，
-    # 实测 max_tokens=64/256 时 reasoning_tokens 打满、finish_reason=length、
-    # content 为空。原写法 `or ""` 把这种失败伪装成"模型说它是空的"，
-    # 调用方拿到空串当正常结果 —— 报告正文/JSON 变空却不报错，是最坏的一类失败。
-    # 抛 ValueError 后 chat_json / chat_text 的重试机制能兜住，
-    # 且错误会被回灌给模型（"上一次输出不合格…"），实测可促使其缩短思考。
-    choice = resp.choices[0]
-    content = (choice.message.content or "").strip()
-    if not content:
-        raise ValueError(
-            f"模型返回空内容（finish_reason={getattr(choice, 'finish_reason', '?')}）："
-            f"极可能是 reasoning token 耗尽了 max_tokens={max_tokens}，"
-            f"请提高 max_tokens 或降低模型思考强度后重试。"
+    # 出口审计（A3）：从真正发起调用开始计时，失败也留痕
+    started = time.perf_counter()
+    try:
+        client = _get_client()
+        resp = client.chat.completions.create(
+            model=model,
+            messages=msgs,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
+        # 【W17 实测修正】空内容必须当作失败，不能静默返回 ""。
+        # 真因（2026-10-14 真实模型实测发现）：deepseek-flash 默认开启思考，
+        # reasoning token **计入 max_tokens**；而 ARS 门 1 的消毒包裹
+        # （UNTRUSTED_DATA 边界声明）会让模型先花掉大量 token 解读这段声明，
+        # 实测 max_tokens=64/256 时 reasoning_tokens 打满、finish_reason=length、
+        # content 为空。原写法 `or ""` 把这种失败伪装成"模型说它是空的"，
+        # 调用方拿到空串当正常结果 —— 报告正文/JSON 变空却不报错，是最坏的一类失败。
+        # 抛 ValueError 后 chat_json / chat_text 的重试机制能兜住，
+        # 且错误会被回灌给模型（"上一次输出不合格…"），实测可促使其缩短思考。
+        choice = resp.choices[0]
+        content = (choice.message.content or "").strip()
+        if not content:
+            raise ValueError(
+                f"模型返回空内容（finish_reason={getattr(choice, 'finish_reason', '?')}）："
+                f"极可能是 reasoning token 耗尽了 max_tokens={max_tokens}，"
+                f"请提高 max_tokens 或降低模型思考强度后重试。"
+            )
+    except Exception as e:
+        audit_llm_call(model, _prompt_chars(msgs), False,
+                       _elapsed_ms(started), error=str(e))
+        raise
+    audit_llm_call(model, _prompt_chars(msgs), True, _elapsed_ms(started))
     return content
 
 
@@ -197,6 +224,9 @@ def chat_json(
 
     last_error = None
     last_schema_errors: List[str] = []
+    # 出口审计（A3）：整次调用的总耗时（含重试），成功/失败都留痕
+    started = time.perf_counter()
+    audit_model = model or _default_model()
     # 【W17 实测修正】重试时自适应加大额度。
     # deepseek-flash 默认开启思考，reasoning token 计入 max_tokens；
     # ARS 门 1 的消毒包裹还会让模型先花掉几百 token 解读边界声明。
@@ -230,6 +260,8 @@ def chat_json(
                         f"输出不符合默认出口契约『{DEFAULT_GATE_SCHEMA}』："
                         + "；".join(last_schema_errors[:5])
                     )
+            audit_llm_call(audit_model, _prompt_chars(msgs), True,
+                           _elapsed_ms(started))
             return data
         except (json.JSONDecodeError, ValueError, Exception) as e:
             last_error = e
@@ -247,6 +279,8 @@ def chat_json(
                 })
 
     if on_schema_fail == "annotate":
+        audit_llm_call(audit_model, _prompt_chars(msgs), False,
+                       _elapsed_ms(started), error=str(last_error))
         return {
             "_schema_validation": {
                 "passed": False,
@@ -255,6 +289,8 @@ def chat_json(
                 "last_error": str(last_error)[:300],
             }
         }
+    audit_llm_call(audit_model, _prompt_chars(msgs), False,
+                   _elapsed_ms(started), error=str(last_error))
     raise ValueError(f"chat_json 重试 {max_retries + 1} 次后仍失败: {last_error}")
 
 
@@ -278,12 +314,20 @@ def chat_text(
 ) -> str:
     """对话返回纯文本，内置重试。"""
     last_error = None
+    # 出口审计（A3）：整次调用的总耗时（含重试），成功/失败都留痕
+    started = time.perf_counter()
+    audit_model = model or _default_model()
     for attempt in range(max_retries + 1):
         try:
-            return chat(messages, temperature=temperature, max_tokens=max_tokens, model=model)
+            text = chat(messages, temperature=temperature, max_tokens=max_tokens, model=model)
+            audit_llm_call(audit_model, _prompt_chars(messages), True,
+                           _elapsed_ms(started))
+            return text
         except Exception as e:
             last_error = e
             logger.warning("chat_text 第 %d/%d 次调用失败: %s", attempt + 1, max_retries + 1, e)
+    audit_llm_call(audit_model, _prompt_chars(messages), False,
+                   _elapsed_ms(started), error=str(last_error))
     raise ConnectionError(f"chat_text 重试 {max_retries + 1} 次后仍失败: {last_error}")
 
 
@@ -339,10 +383,12 @@ def analyze_documents(documents: Dict[str, str]) -> Dict[str, Any]:
 
     try:
         # 上传文件是不可信源，开启 ARS 门 1（结构隔离 + 注入检测）
-        result = chat_json([
-            {"role": "system", "content": DOC_ANALYSIS_SYSTEM},
-            {"role": "user", "content": user_msg},
-        ], sanitize_user=True, sanitize_tag="UPLOADED_DOC")
+        # 审计留痕：标记为 S1 文档分析节点
+        with llm_node("S1 文档分析"):
+            result = chat_json([
+                {"role": "system", "content": DOC_ANALYSIS_SYSTEM},
+                {"role": "user", "content": user_msg},
+            ], sanitize_user=True, sanitize_tag="UPLOADED_DOC")
         logger.info("文档分析完成：已识别控制 %d 项，缺口 %d 项，风险信号 %d 条",
                     len(result.get("existing_controls", [])),
                     len(result.get("control_gaps", [])),
@@ -401,10 +447,12 @@ def generate_interview_outline(company_info: Dict[str, Any]) -> Dict[str, Any]:
     logger.info("开始生成访谈提纲：%s / %s", company_info.get("company"), company_info.get("business_type"))
 
     try:
-        result = chat_json([
-            {"role": "system", "content": INTERVIEW_OUTLINE_SYSTEM},
-            {"role": "user", "content": f"请为以下公司生成内控访谈提纲：\n\n{info_text}"},
-        ])
+        # 审计留痕：标记为 S2 访谈提纲节点
+        with llm_node("S2 访谈提纲"):
+            result = chat_json([
+                {"role": "system", "content": INTERVIEW_OUTLINE_SYSTEM},
+                {"role": "user", "content": f"请为以下公司生成内控访谈提纲：\n\n{info_text}"},
+            ])
         logger.info("访谈提纲生成完成，共 %d 个 COSO 要素",
                     len(result.get("outline", [])))
         return result
@@ -488,10 +536,12 @@ def analyze_interview_records(records: List[Dict[str, str]]) -> Dict[str, Any]:
 
     try:
         # 访谈回答由被访谈人提供，属不可信源，开启 ARS 门 1
-        result = chat_json([
-            {"role": "system", "content": INTERVIEW_ANALYSIS_SYSTEM},
-            {"role": "user", "content": user_msg},
-        ], sanitize_user=True, sanitize_tag="INTERVIEW_ANSWER")
+        # 审计留痕：标记为 S3 访谈分析节点
+        with llm_node("S3 访谈分析"):
+            result = chat_json([
+                {"role": "system", "content": INTERVIEW_ANALYSIS_SYSTEM},
+                {"role": "user", "content": user_msg},
+            ], sanitize_user=True, sanitize_tag="INTERVIEW_ANSWER")
         logger.info("访谈记录分析完成：发现控制证据 %d 项，控制缺陷 %d 项",
                     len(result.get("control_evidence", [])),
                     len(result.get("findings", [])))

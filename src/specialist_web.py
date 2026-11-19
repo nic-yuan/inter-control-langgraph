@@ -12,20 +12,22 @@
 访问：http://127.0.0.1:8501
 """
 
-import os, sys, json, io
+import os, sys, json, io, hmac, secrets, time
 from typing import Dict, Any
-from flask import Flask, request, jsonify, Response, send_file
+from flask import (Flask, request, jsonify, Response, send_file,
+                   session, redirect)
 
 _AGENT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _AGENT_ROOT not in sys.path:
     sys.path.insert(0, _AGENT_ROOT)
 
+from src import config as C
 from src.ic_specialist.director import run_specialist_check, decide_effectiveness
 from src.ic_specialist import templates as T
 from src.ic_specialist.prefill_templates import get_prefill_template, normalize_answers
 from src.policy_radar import format_alerts
-from src.persistence import get_store
 from src.parser import parse_file
+from src.utils.markdown import render as render_markdown
 
 try:
     from src.exporters.word_exporter import export_to_word
@@ -79,10 +81,171 @@ def _ensure_llm_web():
     return _LLM_AVAILABLE_WEB
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # 32MB
+app.config["MAX_CONTENT_LENGTH"] = C.max_upload_bytes()
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# 会话密钥：优先用 .env 的 WEB_SECRET_KEY；未配置则进程内随机（重启后旧会话失效）
+app.secret_key = C.web_secret_key() or secrets.token_hex(32)
 
-# 数据持久化单例
-_store = get_store()
+
+class _LazyStore:
+    """延迟创建存储后端。
+
+    为什么要延迟：`python -m src.specialist_web` 先 import 本模块、再执行 main()，
+    而 .env 的加载发生在 main()/bootstrap 里。若在 import 时 get_store()，
+    配置就永远读不到（这正是 2.1.0 修掉的"cp .env.example .env 静默无效"）。
+    """
+
+    def __init__(self):
+        self._impl = None
+
+    def _get(self):
+        if self._impl is None:
+            from src.persistence import get_store
+            self._impl = get_store()
+        return self._impl
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
+_store = _LazyStore()
+
+_RUNTIME_READY = False
+
+
+def _prepare_runtime():
+    """加载 .env 并应用运行期配置（幂等）。只应在真正的服务入口调用。
+
+    测试里不调用它：否则 `.env` 中的真实 key 会被注入进程，
+    可能把"应跳过"的 LLM 实测套件唤醒并发起真实网络请求。
+    """
+    global _RUNTIME_READY
+    if _RUNTIME_READY:
+        return
+    try:
+        C.bootstrap()
+    except Exception as e:  # 配置加载失败不得阻止启动
+        app.logger.warning("加载 .env 失败：%s", e)
+    app.secret_key = C.web_secret_key() or app.secret_key
+    app.config["MAX_CONTENT_LENGTH"] = C.max_upload_bytes()
+    _RUNTIME_READY = True
+
+
+# ---------------------------------------------------------------------------
+# 安全：登录 / CSRF / 只监听本机 / 上传限额
+# ---------------------------------------------------------------------------
+
+_PUBLIC_PATHS = ("/healthz", "/login", "/favicon.ico")
+
+
+def _auth_enabled() -> bool:
+    return bool(C.web_auth_password())
+
+
+def _is_public_path(path: str) -> bool:
+    return path in _PUBLIC_PATHS or path.startswith("/static/")
+
+
+def _csrf_token() -> str:
+    tok = session.get("csrf")
+    if not tok:
+        tok = secrets.token_urlsafe(24)
+        session["csrf"] = tok
+    return tok
+
+
+def csrf_required() -> bool:
+    """只有启用登录后才强制 CSRF。
+
+    未启用登录时本应用没有"已认证会话"可被借用来伪造请求，
+    强制 CSRF 只会打断既有 API 调用方（含测试）。
+    """
+    return _auth_enabled()
+
+
+@app.before_request
+def _security_guard():
+    path = request.path
+    if _is_public_path(path):
+        return None
+    if _auth_enabled() and not session.get("authed"):
+        if path.startswith("/api/") or request.method != "GET":
+            return jsonify({"error": "未登录", "code": "UNAUTHORIZED"}), 401
+        return redirect("/login")
+    if csrf_required() and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        sent = request.headers.get("X-CSRF-Token", "")
+        expected = session.get("csrf", "")
+        if not sent or not expected or not hmac.compare_digest(sent, expected):
+            return jsonify({"error": "CSRF 校验失败，请刷新页面重试", "code": "CSRF"}), 403
+    return None
+
+
+@app.errorhandler(413)
+def _too_large(_e):
+    limit_mb = C.env_int("MAX_UPLOAD_MB", 32)
+    return jsonify({"error": f"上传内容超过 {limit_mb}MB 限制", "code": "TOO_LARGE"}), 413
+
+
+def _llm_allowed() -> bool:
+    """外部模型总闸：服务端开关 + 模块可用。"""
+    return bool(C.llm_enabled()) and bool(_ensure_llm_web())
+
+
+@app.route("/healthz")
+def healthz():
+    return jsonify({
+        "ok": True,
+        "version": C.APP_VERSION,
+        "persistence": C.persistence_backend(),
+        "llm_enabled": bool(C.llm_enabled()),
+        "auth_enabled": _auth_enabled(),
+        "langgraph": _GRAPH_AVAILABLE,
+        "uptime_s": int(time.monotonic()),
+    })
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not _auth_enabled():
+        return redirect("/")
+    error = ""
+    if request.method == "POST":
+        pwd = request.form.get("password", "")
+        if hmac.compare_digest(pwd, C.web_auth_password()):
+            session["authed"] = True
+            session["csrf"] = secrets.token_urlsafe(24)
+            return redirect("/")
+        error = "口令错误"
+    return Response(
+        '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>登录 · 内控专项检查工作台</title>'
+        '<style>body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;'
+        'background:#f5f7fa;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}'
+        '.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:28px 32px;width:320px}'
+        'h1{font-size:16px;margin:0 0 16px;color:#0c447c}input{width:100%;box-sizing:border-box;'
+        'padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:14px}'
+        'button{margin-top:12px;width:100%;background:#0c447c;color:#fff;border:0;padding:9px;'
+        'border-radius:8px;font-size:14px;cursor:pointer}.err{color:#dc2626;font-size:12px;margin-top:8px}</style>'
+        '</head><body><form class="card" method="post" action="/login">'
+        '<h1>内控专项检查工作台</h1>'
+        '<label style="font-size:12px;color:#374151">访问口令</label>'
+        '<input type="password" name="password" autofocus required>'
+        f'<div class="err">{error}</div>'
+        '<button type="submit">进入</button>'
+        '</form></body></html>',
+        mimetype="text/html", status=401 if error else 200,
+    )
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/login" if _auth_enabled() else "/")
+
+
+# 数据持久化单例（延迟创建，见 _LazyStore）
 
 STEPS = [
     ("S0", "立项与范围"), ("S1", "了解与资料"), ("S2", "风险识别"),
@@ -247,7 +410,13 @@ def _render_questionnaire_section() -> str:
         f'      <h3>第二层：控制现状问卷（{total} 项，按检查域分组）</h3>',
         '      <p style="font-size:11px;color:#9ca3af;margin:0 0 6px">'
         '请逐一回答，用于风险识别与控制测试。<b>留空视为未回答</b>，'
-        '不会据此认定缺陷；未回答项越多，检查覆盖面越低。</p>',
+        '不会据此认定缺陷；覆盖率低于 <b>30%</b> 时不出有效性结论（只会判「无法评定」）。</p>',
+        '      <div class="q-toolbar">',
+        '        <span id="qCounters" class="hint">已答 0 / 0</span>',
+        '        <button type="button" class="small secondary" onclick="pickAllDomains(true)">全选域</button>',
+        '        <button type="button" class="small secondary" onclick="pickAllDomains(false)">清空域</button>',
+        '        <button type="button" class="small secondary" onclick="pickRecommendedDomains()">只查推荐域</button>',
+        '      </div>',
         '      <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px;margin-bottom:8px;background:#f9fafb">',
         '        <div style="font-size:12px;font-weight:600;margin-bottom:4px">'
         '检查范围（专项检查请只勾选本次要查的域）</div>',
@@ -293,7 +462,13 @@ def _render_questionnaire_section() -> str:
 
 @app.route("/")
 def index():
-    page = PAGE_HTML.replace("__QUESTIONNAIRE_SECTION__", _render_questionnaire_section())
+    page = PAGE_HTML
+    page = page.replace("__QUESTIONNAIRE_SECTION__", _render_questionnaire_section())
+    page = page.replace("__CSRF_TOKEN__", _csrf_token())
+    page = page.replace("__APP_VERSION__", C.APP_VERSION)
+    page = page.replace("__LLM_ENABLED__", "true" if C.llm_enabled() else "false")
+    page = page.replace("__LLM_DISABLED__", "" if C.llm_enabled() else "disabled")
+    page = page.replace("__AUTH_ENABLED__", "true" if _auth_enabled() else "false")
     return Response(page, mimetype="text/html")
 
 
@@ -327,32 +502,58 @@ def _score_summary(result: Dict[str, Any], docs: Dict[str, str] = None) -> Dict[
     return out
 
 
+def _collect_uploads(form) -> tuple:
+    """解析上传文件 + 访谈文本，返回 (uploaded_files, uploaded_interviews)。
+
+    HITL 与普通检查共用同一套采集逻辑：此前 HITL 分支直接传空 dict，
+    导致"人工确认模式"静默丢弃上传文件和访谈记录。
+    """
+    uploaded_files = {}
+    uploaded_interviews = []
+    if not _ensure_upload():
+        return uploaded_files, uploaded_interviews
+    raw_files = {}
+    for key in request.files:
+        f = request.files[key]
+        raw_files[f.filename] = f.read()
+    if raw_files:
+        uploaded_files = _process_uploads(raw_files)
+    interview_text = str(form.get("interview_text", "") or "")
+    if interview_text.strip():
+        _, _, parse_fn = _get_interview_modules()
+        if parse_fn:
+            uploaded_interviews = parse_fn(interview_text)
+    return uploaded_files, uploaded_interviews
+
+
+def _form_use_llm(form) -> bool:
+    """是否调用外部大模型：前端勾选 **且** 服务端 LLM_ENABLED 打开。"""
+    asked = str(form.get("use_llm", "")).lower() in ("1", "true", "yes", "on")
+    return bool(asked and C.llm_enabled())
+
+
+def _docs_html(docs: Dict[str, str]) -> Dict[str, str]:
+    """把 Markdown 产出物渲染成 HTML（页面/打印共用同一渲染器）。"""
+    out = {}
+    for k, v in (docs or {}).items():
+        try:
+            out[k] = render_markdown(str(v or ""))
+        except Exception:
+            out[k] = ""
+    return out
+
+
 @app.route("/api/check", methods=["POST"])
 def api_check():
     form = request.form if request.form else request.get_json(force=True, silent=True) or {}
-
-    # 处理上传文件
-    uploaded_files = {}
-    uploaded_interviews = []
-    if _ensure_upload():
-        raw_files = {}
-        for key in request.files:
-            f = request.files[key]
-            raw_files[f.filename] = f.read()
-        if raw_files:
-            uploaded_files = _process_uploads(raw_files)
-        interview_text = form.get("interview_text", "")
-        if interview_text.strip():
-            _, _, parse_fn = _get_interview_modules()
-            if parse_fn:
-                uploaded_interviews = parse_fn(interview_text)
-
+    uploaded_files, uploaded_interviews = _collect_uploads(form)
     case = _build_case(form, uploaded_files, uploaded_interviews)
+    use_llm = _form_use_llm(form)
 
     if _GRAPH_AVAILABLE:
         try:
             from src.graph.specialist_workflow import run_specialist_graph
-            out = run_specialist_graph(case, hitl=False)
+            out = run_specialist_graph(case, hitl=False, use_llm=use_llm)
             s = out["summary"]
             docs = out["docs"]
             summary = {
@@ -362,11 +563,13 @@ def api_check():
                 "verification_closed": s["verification_closed"],
                 "verification_total": s["verification_total"],
                 "policy_count": s["policy_count"], "ic_built": s["ic_built"],
+                "llm_used": bool(s.get("use_llm", use_llm)),
             }
             summary.update(_score_summary(out))
             # 持久化
             case_id = _store.save_case(case, {"summary": summary, **out}, docs)
-            return jsonify({"summary": summary, "docs": docs, "case_id": case_id})
+            return jsonify({"summary": summary, "docs": docs,
+                            "docs_html": _docs_html(docs), "case_id": case_id})
         except Exception as e:
             app.logger.warning("LangGraph fail, fallback: %s", e)
 
@@ -384,11 +587,13 @@ def api_check():
         "verification_total": result["verification"]["total"],
         "policy_count": len(result["policy_alerts"]),
         "ic_built": "ic_system" in result,
+        "llm_used": False,
     }
     summary.update(_score_summary(result, docs))
     # 持久化
     case_id = _store.save_case(case, result, docs)
-    return jsonify({"summary": summary, "docs": docs, "case_id": case_id})
+    return jsonify({"summary": summary, "docs": docs,
+                    "docs_html": _docs_html(docs), "case_id": case_id})
 
 
 # ---------------------------------------------------------------------------
@@ -409,8 +614,10 @@ def api_check_hitl_start():
         return _hitl_unavailable()
 
     form = request.form if request.form else request.get_json(force=True, silent=True) or {}
-    case = _build_case(form, {}, [])
-    use_llm = str(form.get("use_llm", "")).lower() in ("1", "true", "yes", "on")
+    # 与普通检查同一套采集：此前这里传空，人工确认模式会静默丢弃上传文件/访谈
+    uploaded_files, uploaded_interviews = _collect_uploads(form)
+    case = _build_case(form, uploaded_files, uploaded_interviews)
+    use_llm = _form_use_llm(form)
     try:
         run = start_specialist_run(case, use_llm=use_llm)
     except Exception as e:
@@ -441,13 +648,40 @@ def api_check_hitl_resume():
         return jsonify({"error": f"恢复失败：{e}"}), 500
 
     if run["status"] == "completed" and _GRAPH_AVAILABLE:
+        case_id = None
         try:
-            _store.save_case({"company": (run["result"]["summary"] or {}).get("company"),
-                              "thread_id": thread_id, "mode": "hitl"},
-                             run["result"], run["result"]["docs"])
+            case_id = _store.save_case(
+                {"company": (run["result"]["summary"] or {}).get("company"),
+                 "thread_id": thread_id, "mode": "hitl"},
+                run["result"], run["result"]["docs"])
         except Exception as e:  # pragma: no cover
             app.logger.warning("HITL 结果持久化失败: %s", e)
+        # 页面用同一个渲染器显示产出物（此前 HITL 完成路径没有 docs_html，
+        # 前端只能退回原始 Markdown）
+        run["result"]["docs_html"] = _docs_html(run["result"].get("docs") or {})
+        run["case_id"] = case_id
     return jsonify(run)
+
+
+@app.route("/api/check/hitl/cancel", methods=["POST"])
+def api_check_hitl_cancel():
+    """放弃一次待人工确认的运行：服务端真正标记为 abandoned。
+
+    此前前端"放弃本次"只清空本地变量，服务端 pending 永远留着，
+    重启后 /api/check/hitl/pending 还会把它列出来。
+    """
+    data = request.get_json(force=True, silent=True) or {}
+    thread_id = data.get("thread_id") or request.form.get("thread_id")
+    if not thread_id:
+        return jsonify({"error": "缺少 thread_id"}), 400
+    try:
+        from src.graph.specialist_workflow import cancel_specialist_run
+    except Exception:
+        return _hitl_unavailable()
+    ok = cancel_specialist_run(thread_id)
+    if not ok:
+        return jsonify({"error": "运行不存在或已结束"}), 404
+    return jsonify({"ok": True, "thread_id": thread_id, "status": "abandoned"})
 
 
 @app.route("/api/check/hitl/pending", methods=["GET"])
@@ -460,10 +694,25 @@ def api_check_hitl_pending():
     return jsonify({"pending": list_pending_runs()})
 
 
+@app.route("/api/check/hitl/pending/<thread_id>", methods=["GET"])
+def api_check_hitl_pending_detail(thread_id):
+    """读取一个待确认运行的中断载荷，供"继续确认"展示。"""
+    try:
+        from src.graph.specialist_workflow import get_pending_run
+    except Exception:
+        return _hitl_unavailable()
+    item = get_pending_run(thread_id)
+    if not item:
+        return jsonify({"error": "待确认任务不存在"}), 404
+    return jsonify(item)
+
+
 @app.route("/api/interview/outline", methods=["POST"])
 def api_interview_outline():
-    if not _ensure_llm_web():
-        return jsonify({"error": "LLM 模块不可用，请检查 DeepSeek API 配置。"}), 503
+    if not _llm_allowed():
+        return jsonify({"error": "外部模型未启用：默认关闭。"
+                                 "需服务端设置 LLM_ENABLED=1 并在页面勾选后方可调用。",
+                        "code": "LLM_DISABLED"}), 403
     data = request.get_json(force=True, silent=True) or {}
     info = {
         "company": data.get("company", ""),
@@ -485,8 +734,10 @@ def api_interview_outline():
 
 @app.route("/api/interview/analyze", methods=["POST"])
 def api_interview_analyze():
-    if not _ensure_llm_web():
-        return jsonify({"error": "LLM 模块不可用"}), 503
+    if not _llm_allowed():
+        return jsonify({"error": "外部模型未启用：默认关闭。"
+                                 "需服务端设置 LLM_ENABLED=1 并在页面勾选后方可调用。",
+                        "code": "LLM_DISABLED"}), 403
     data = request.get_json(force=True, silent=True) or {}
     text = data.get("text", "")
     if not text.strip():
@@ -506,6 +757,12 @@ def api_status():
         "langgraph": _GRAPH_AVAILABLE,
         "upload": _ensure_upload(),
         "llm": _ensure_llm_web(),
+        "llm_enabled": bool(C.llm_enabled()),
+        "llm_available": _llm_allowed(),
+        "auth_enabled": _auth_enabled(),
+        "persistence": C.persistence_backend(),
+        "version": C.APP_VERSION,
+        "max_upload_mb": C.env_int("MAX_UPLOAD_MB", 32),
     })
 
 
@@ -549,10 +806,11 @@ def api_list_cases():
 
 @app.route("/api/cases/<case_id>")
 def api_get_case(case_id):
-    """获取保存的案例详情。"""
+    """获取保存的案例详情（附渲染后的 HTML，便于在工作台内重新打开）。"""
     case = _store.get_case(case_id)
     if not case:
         return jsonify({"error": "案例不存在"}), 404
+    case["docs_html"] = _docs_html(case.get("docs_json") or {})
     return jsonify(case)
 
 
@@ -611,6 +869,9 @@ def api_export(case_id):
             "effectiveness": result.get("effectiveness_rating", ""),
         }
     company = case.get("company", "")
+    if "llm_used" not in summary:
+        summary["llm_used"] = bool((result.get("summary") or {}).get("llm_used")
+                                   or result.get("use_llm"))
     fmt = request.args.get("format", "word")
     if fmt == "word":
         docx_bytes = export_to_word(docs, summary, company)
@@ -627,20 +888,26 @@ def api_export(case_id):
 
 
 def _build_print_html(docs, summary, company):
-    """生成打印友好的 HTML 报告页面。"""
+    """生成打印友好的 HTML 报告页面（Markdown 已渲染为真表格/标题）。"""
     from datetime import datetime
+    llm_used = bool(summary.get("llm_used"))
     parts = ['<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">']
     parts.append('<title>内控专项检查报告</title>')
     parts.append('<style>')
-    parts.append('body{font-family:"Microsoft YaHei",sans-serif;font-size:12pt;line-height:1.6;color:#1a1a1a;margin:40px;max-width:800px}')
+    parts.append('body{font-family:"Microsoft YaHei",sans-serif;font-size:11pt;line-height:1.7;color:#1a1a1a;margin:40px;max-width:860px}')
     parts.append('h1{text-align:center;font-size:20pt;color:#0c447c;margin-bottom:4px}')
     parts.append('h2{font-size:14pt;color:#0c447c;border-bottom:2px solid #0c447c;padding-bottom:4px;margin-top:30px}')
     parts.append('h3{font-size:12pt;margin-top:16px}')
-    parts.append('table{border-collapse:collapse;width:100%;font-size:10pt;margin:8px 0}')
-    parts.append('td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}')
+    parts.append('h4{font-size:11pt;margin-top:12px}')
+    parts.append('table{border-collapse:collapse;width:100%;font-size:9.5pt;margin:8px 0}')
+    parts.append('td,th{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}')
     parts.append('th{background:#0c447c;color:#fff}')
-    parts.append('pre{white-space:pre-wrap;font-family:inherit}')
+    parts.append('pre{white-space:pre-wrap;font-family:inherit;background:#f8fafc;padding:8px;border-radius:4px;font-size:9.5pt}')
+    parts.append('code{background:#f1f5f9;padding:1px 4px;border-radius:3px;font-size:9.5pt}')
+    parts.append('blockquote{border-left:3px solid #cbd5e1;margin:8px 0;padding:2px 12px;color:#475569}')
+    parts.append('ul,ol{margin:4px 0 10px 20px}li{margin:2px 0}')
     parts.append('.summary{background:#f0f5ff;padding:12px;border-radius:8px;margin:16px 0}')
+    parts.append('.meta{color:#6b7280;font-size:9pt;margin-top:20px;border-top:1px solid #e5e7eb;padding-top:8px}')
     parts.append('@media print{body{margin:0;max-width:none}}')
     parts.append('</style></head><body>')
     parts.append(f'<h1>内部控制专项检查报告</h1>')
@@ -661,9 +928,12 @@ def _build_print_html(docs, summary, company):
         if not content or content == "（未生成）":
             continue
         parts.append(f'<h2>{title}</h2>')
-        parts.append(f'<pre>{content}</pre>')
-    parts.append(f'<p style="text-align:center;margin-top:40px;color:#999;font-size:10pt">')
-    parts.append(f'出具日期：{datetime.now().strftime("%Y年%m月%d日")}</p>')
+        parts.append(f'<div class="md">{render_markdown(content)}</div>')
+    parts.append(f'<div class="meta">')
+    parts.append(f'生成方式：内控专项检查引擎 v{C.APP_VERSION}（确定性规则）｜ '
+                 f'外部模型：{"已调用（材料已发送至外部 API）" if llm_used else "未调用"}<br>')
+    parts.append(f'出具日期：{datetime.now().strftime("%Y年%m月%d日")}　'
+                 f'｜ 本报告由内控智能体生成，不构成审计意见或鉴证结论</div>')
     parts.append('</body></html>')
     return "".join(parts)
 
@@ -757,7 +1027,8 @@ def api_delete_evidence(evidence_id):
 PAGE_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>内控专项检查工作台 v2</title>
+<meta name="csrf-token" content="__CSRF_TOKEN__">
+<title>内控专项检查工作台 v__APP_VERSION__</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#f5f7fa;color:#1f2937;font-size:13px}
@@ -812,15 +1083,56 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 .case-row{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #f3f4f6;cursor:pointer}
 .case-row:hover{background:#f9fafb}
 .evidence-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #f3f4f6;font-size:12px}
+/* ---- 2.1.0 W1：Markdown 渲染 / 状态提示 / 打印 ---- */
+.hint{font-size:11px;color:#6b7280}
+.q-toolbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.q-toolbar .hint{margin-right:auto}
+.doc.rendered{white-space:normal;font-size:13px;line-height:1.7;color:#1f2937}
+.doc.rendered h1{font-size:18px;margin:14px 0 8px;color:#0c447c;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+.doc.rendered h2{font-size:15px;margin:14px 0 6px;color:#0c447c}
+.doc.rendered h3{font-size:13.5px;margin:12px 0 4px;color:#334155}
+.doc.rendered h4{font-size:13px;margin:10px 0 4px;color:#334155}
+.doc.rendered table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px}
+.doc.rendered th,.doc.rendered td{border:1px solid #e2e8f0;padding:4px 7px;vertical-align:top;text-align:left}
+.doc.rendered th{background:#f1f5f9;font-weight:600}
+.doc.rendered tr:nth-child(even) td{background:#fafafa}
+.doc.rendered pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;overflow:auto;font-size:12px}
+.doc.rendered code{background:#f1f5f9;border-radius:3px;padding:1px 4px;font-size:12px}
+.doc.rendered blockquote{border-left:3px solid #cbd5e1;margin:8px 0;padding:2px 12px;color:#475569;background:#f8fafc}
+.doc.rendered ul,.doc.rendered ol{margin:4px 0 10px 22px}
+.doc.rendered li{margin:2px 0}
+.doc.rendered hr{border:0;border-top:1px solid #e5e7eb;margin:12px 0}
+.pending-banner{margin:0 12px;border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:8px 12px;font-size:12px}
+.pending-row{display:flex;align-items:center;gap:8px;padding:4px 0;border-top:1px dashed #fcd34d;margin-top:4px}
+.pending-row span{flex:1}
+.run-bar{position:sticky;bottom:0;background:#fff;border-top:1px solid #e5e7eb;padding:8px 0 4px;margin-top:8px;z-index:5}
+.run-bar .hint{display:block;margin-bottom:4px}
+#toast{position:fixed;right:18px;bottom:18px;z-index:2000;display:flex;flex-direction:column;gap:8px}
+.toast-item{background:#111827;color:#fff;font-size:12px;padding:8px 14px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.18);max-width:420px}
+.toast-item.err{background:#b91c1c}
+.toast-item.ok{background:#0f6e56}
+.hitl-table{width:100%;border-collapse:collapse;font-size:11px;margin:4px 0}
+.hitl-table th,.hitl-table td{border:1px solid #fcd34d;padding:3px 6px;text-align:left;vertical-align:top}
+.hitl-table th{background:#fef3c7}
+@media (max-width:1180px){.wrap{flex-wrap:wrap}.left,.right{max-height:none;flex:1 1 100%}.mid{flex:1 1 100%}}
+@media print{
+  header,#pendingBanner,.col.left,.col.mid,#exportBar,#tabs,#evidencePanel,#hitlPanel,.run-bar{display:none!important}
+  .wrap{display:block;padding:0}.col{border:0;padding:0;max-height:none!important;overflow:visible!important}
+  .col.right{max-height:none!important;overflow:visible!important}
+  .doc{max-height:none!important;overflow:visible!important;border:0;padding:0}
+  .doc.rendered table{page-break-inside:auto}.doc.rendered tr{page-break-inside:avoid}
+}
 </style></head>
 <body>
 <header>
-  <span>内控专项检查工作台 v3 · 专项检查（S0–S8）</span>
+  <span>内控专项检查工作台 v__APP_VERSION__ · 专项检查（S0–S8）</span>
   <div style="display:flex;gap:8px;align-items:center">
+    <button type="button" class="header-btn" onclick="loadPending()" id="btnPending" style="display:none">待确认 <span id="pendingCount">0</span></button>
     <button type="button" class="header-btn" onclick="loadHistory()" id="btnHistory">历史案例</button>
     <span id="statusBar" style="font-size:11px;opacity:.8"></span>
   </div>
 </header>
+<div id="pendingBanner" class="pending-banner" style="display:none"></div>
 <div class="wrap">
   <!-- ====== 左栏：基础信息 + 上传 ====== -->
   <div class="col left">
@@ -923,18 +1235,29 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <textarea id="interviewText" rows="4" placeholder="问：公司是否有书面的内控政策？&#10;答：没有，都是口头约定。&#10;&#10;问：采购下单前有独立审批吗？&#10;答：采购经理自己决定，没有第二人审核。"></textarea>
     </div>
 
-    <label style="display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px">
-      <input type="checkbox" id="hitlToggle" style="width:auto"> 启用人工确认（S2/S3 控制发现 · S4 缺陷分级 · S5 整改方案）
-    </label>
-    <button onclick="runCheck()" style="font-size:14px;padding:10px">开始专项检查</button>
+    <div class="section">
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px">
+        <input type="checkbox" id="hitlToggle" style="width:auto"> 启用人工确认（S2/S3 控制发现 · S4 缺陷分级 · S5 整改方案）
+      </label>
+      <label style="display:flex;align-items:flex-start;gap:6px;margin-top:6px;font-size:12px">
+        <input type="checkbox" id="llmToggle" style="width:auto;margin-top:2px" __LLM_DISABLED__>
+        <span>允许调用外部大模型（材料将发送至 DeepSeek；<b>默认关闭</b>）
+          <span id="llmState" class="hint" style="display:block"></span>
+        </span>
+      </label>
+      <div class="run-bar">
+        <span class="hint" id="runHint">尚未运行。建议先填完问卷并上传材料，覆盖率 ≥30% 才有结论。</span>
+        <button id="btnRun" onclick="runCheck()" style="font-size:14px;padding:10px">开始专项检查</button>
+      </div>
 
-    <div id="hitlPanel" style="display:none;margin-top:10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:8px;padding:10px">
-      <div style="font-size:12px;font-weight:600;color:#92400e">⚠️ 待人工确认</div>
-      <div id="hitlContent" style="font-size:11px;margin-top:6px;max-height:260px;overflow:auto"></div>
-      <textarea id="hitlComment" rows="2" placeholder="修改意见（可留空；填写后将作为决策一并提交）" style="margin-top:6px"></textarea>
-      <div style="margin-top:6px;display:flex;gap:6px">
-        <button onclick="confirmHitl()" style="font-size:12px;padding:6px 10px">确认并继续</button>
-        <button class="secondary" onclick="abandonHitl()" style="font-size:12px;padding:6px 10px">放弃本次</button>
+      <div id="hitlPanel" style="display:none;margin-top:10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:8px;padding:10px">
+        <div style="font-size:12px;font-weight:600;color:#92400e">⚠️ 待人工确认</div>
+        <div id="hitlContent" style="font-size:12px;margin-top:6px;max-height:340px;overflow:auto"></div>
+        <textarea id="hitlComment" rows="2" placeholder="修改意见（可留空；填写后将作为决策一并提交）" style="margin-top:6px"></textarea>
+        <div style="margin-top:6px;display:flex;gap:6px">
+          <button onclick="confirmHitl()" style="font-size:12px;padding:6px 10px">确认并继续</button>
+          <button class="secondary" onclick="abandonHitl()" style="font-size:12px;padding:6px 10px">放弃本次</button>
+        </div>
       </div>
     </div>
   </div>
@@ -963,6 +1286,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
     </div>
   </div>
 </div>
+<div id="toast"></div>
 
 <script>
 const STEPS=[["S0","立项与范围"],["S1","了解与资料"],["S2","风险识别"],["S3","控制测试"],
@@ -973,14 +1297,159 @@ const DOCS=[["scope","检查方案"],["rcm","风险控制矩阵"],["walkthrough"
   ["ic_system","内控制度"],["policy","政策雷达"],
   ["dashboard","量化看板"],["quality","质量评分"]];
 let _current="scope",_uploadedFiles=[],_currentCaseId=null;
+const LLM_SERVER_ENABLED = __LLM_ENABLED__;
+const AUTH_ENABLED = __AUTH_ENABLED__;
+const CSRF_TOKEN = (document.querySelector('meta[name="csrf-token"]')||{}).content||"";
+
+// ---- 统一请求封装：CSRF / 超时 / 网络错误可读化 ----
+const _nativeFetch = window.fetch.bind(window);
+window.fetch = function(input, init){
+  init = Object.assign({}, init||{});
+  init.headers = Object.assign({}, init.headers||{});
+  if(CSRF_TOKEN) init.headers["X-CSRF-Token"] = CSRF_TOKEN;
+  const ctl = new AbortController();
+  init.signal = ctl.signal;
+  const timer = setTimeout(()=>ctl.abort(), init.timeoutMs || 180000);
+  return _nativeFetch(input, init).then(r=>{
+    if(r.status===401 && AUTH_ENABLED){ window.location.href="/login"; }
+    return r;
+  }).catch(e=>{
+    if(e && e.name==="AbortError") throw new Error("请求超时，请重试");
+    throw new Error("网络错误，请检查服务是否在运行");
+  }).finally(()=>clearTimeout(timer));
+};
+async function readJson(r){
+  try{ return await r.json(); }
+  catch(e){ return {error:"服务返回异常（HTTP "+r.status+"）"}; }
+}
+function toast(msg,type){
+  let box=document.getElementById("toast");
+  if(!box){alert(msg);return}
+  let el=document.createElement("div");
+  el.className="toast-item "+(type||"");
+  el.textContent=msg;
+  box.appendChild(el);
+  setTimeout(()=>el.remove(),4200);
+}
+function setRunBusy(on,text){
+  let b=document.getElementById("btnRun");
+  if(!b)return;
+  b.disabled=!!on;
+  if(on){ b.innerHTML='<span class="loading"></span>'+(text||"检查中…"); }
+  else { b.textContent="开始专项检查"; }
+}
+function resetResult(){
+  window._docs=null; window._docs_html=null; _currentCaseId=null;
+  document.getElementById("summary").style.display="none";
+  document.getElementById("summary").innerHTML="";
+  document.getElementById("exportBar").style.display="none";
+  document.getElementById("caseIdLabel").textContent="";
+  document.getElementById("evidencePanel").style.display="none";
+  document.getElementById("evidenceList").innerHTML="";
+  document.getElementById("hitlPanel").style.display="none";
+  document.getElementById("llmStatus").textContent="";
+  STEPS.forEach(([k])=>{let d=document.getElementById("dot-"+k);if(d)d.classList.remove("done")});
+  let doc=document.getElementById("doc");
+  doc.classList.remove("rendered");
+  doc.textContent="检查中…";
+}
+
+// ---- 问卷覆盖率实时提示（覆盖率 <30% 不出结论，此前界面上完全看不到） ----
+function _domainBoxes(){return Array.from(document.querySelectorAll("input[name=check_domains]"))}
+function _activeDomains(){return _domainBoxes().filter(c=>c.checked)}
+function _visibleSelects(){
+  return Array.from(document.querySelectorAll("details[data-domain]"))
+    .filter(d=>d.getAttribute("data-on")!=="0")
+    .flatMap(d=>Array.from(d.querySelectorAll("select[name^='q_']")));
+}
+function updateCounters(){
+  let totalDom=_domainBoxes().length, selDom=_activeDomains().length;
+  let sels=_visibleSelects(), total=sels.length, answered=sels.filter(s=>s.value).length;
+  let pct= total? Math.round(answered*100/total):0;
+  let el=document.getElementById("qCounters");
+  if(el){
+    el.innerHTML=`已选 <b>${selDom}</b>/${totalDom} 域 ｜ 已答 <b>${answered}</b>/${total} 项 ｜ 覆盖率 <b>${pct}%</b>`+
+      (pct<30?' <span style="color:#dc2626">（&lt;30%，只会判「无法评定」）</span>':'');
+  }
+  let hint=document.getElementById("runHint");
+  if(hint) hint.textContent = total
+    ? `已答 ${answered}/${total}，覆盖率 ${pct}%${pct<30?"（建议至少 30% 再运行）":""}`
+    : "尚未运行。建议先填完问卷并上传材料。";
+}
+function pickAllDomains(on){
+  _domainBoxes().forEach(c=>{c.checked=on;_toggleDomain(c.value,on)});
+  updateCounters();
+}
+async function pickRecommendedDomains(){
+  try{
+    let bt=document.getElementById("business_type").value;
+    let r=await fetch("/api/prefill?business_type="+encodeURIComponent(bt));
+    let j=await readJson(r);
+    let doms=j.check_domains||[];
+    if(!doms.length) doms=["core_controls","fund_management","sales_revenue","tax_management"];
+    _domainBoxes().forEach(c=>{let on=doms.includes(c.value);c.checked=on;_toggleDomain(c.value,on)});
+    updateCounters();
+    toast("已切换到推荐检查域（"+doms.length+" 个）","ok");
+  }catch(e){ toast("推荐域加载失败："+e.message,"err"); }
+}
+
+// ---- 待人工确认任务（断点续跑） ----
+async function loadPending(){
+  try{
+    let r=await fetch("/api/check/hitl/pending");
+    let j=await readJson(r);
+    let list=j.pending||[];
+    let banner=document.getElementById("pendingBanner");
+    let btn=document.getElementById("btnPending");
+    if(btn){btn.style.display=list.length?"inline-block":"none";}
+    let cnt=document.getElementById("pendingCount");if(cnt)cnt.textContent=list.length;
+    if(!list.length){banner.style.display="none";return}
+    banner.style.display="block";
+    banner.innerHTML=`<b>有 ${list.length} 个待人工确认的检查</b>`+list.map(p=>
+      `<div class="pending-row"><span>${p.company||"未命名"} · ${(p.created_at||"").replace("T"," ")}</span>
+       <button class="small" onclick="resumePending('${p.thread_id}')">继续确认</button>
+       <button class="small secondary" onclick="cancelPending('${p.thread_id}')">放弃</button></div>`).join("");
+  }catch(e){}
+}
+async function resumePending(tid){
+  try{
+    let r=await fetch("/api/check/hitl/pending/"+encodeURIComponent(tid));
+    let j=await readJson(r);
+    if(j.error){toast(j.error,"err");return}
+    _hitlThread=tid;
+    _renderHitl(j.interrupts||[]);
+    document.getElementById("hitlPanel").scrollIntoView({behavior:"smooth",block:"center"});
+    toast("已载入待确认任务："+(j.company||tid),"ok");
+  }catch(e){toast("加载待确认任务失败："+e.message,"err")}
+}
+async function cancelPending(tid){
+  if(!confirm("确认放弃该待确认任务？服务端会标记为已放弃。"))return;
+  try{
+    let r=await fetch("/api/check/hitl/cancel",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({thread_id:tid})});
+    let j=await readJson(r);
+    if(j.error){toast(j.error,"err");return}
+    toast("已放弃待确认任务","ok");
+    loadPending();
+  }catch(e){toast(e.message,"err")}
+}
 
 // 加载状态
 fetch("/api/status").then(r=>r.json()).then(s=>{
   let b=document.getElementById("statusBar");
+  let llmTxt = s.llm_enabled ? (s.llm_available?'<span class="badge ok">外部模型 可用</span>':'<span class="badge warn">外部模型 无key</span>')
+                             : '<span class="badge warn">外部模型 关闭</span>';
   b.innerHTML=(s.langgraph?'<span class="badge ok">LangGraph</span> ':'<span class="badge warn">No Graph</span> ')+
-    (s.llm?'<span class="badge ok">LLM</span> ':'<span class="badge warn">No LLM</span> ')+
-    (s.upload?'<span class="badge ok">Upload</span>':'');
-});
+    llmTxt+' '+(s.upload?'<span class="badge ok">Upload</span>':'')+
+    ` <span class="hint">v${s.version}</span>`;
+  let lt=document.getElementById("llmToggle");
+  if(lt){
+    lt.disabled = !s.llm_enabled;
+    let st=document.getElementById("llmState");
+    if(st) st.textContent = s.llm_enabled ? (s.llm_available?"服务端已开启，勾选后本次检查会调用外部模型":"服务端已开启但缺少 API key") : "服务端未开启（LLM_ENABLED=0），无法调用外部模型";
+  }
+}).catch(()=>{});
 
 function renderSteps(){
   document.getElementById("steps").innerHTML=STEPS.map(([k,v])=>
@@ -992,7 +1461,17 @@ function renderTabs(){
     `<span class="tab ${k===_current?'active':''}" onclick="showDoc('${k}')">${v}</span>`).join("");
 }
 function showDoc(k){_current=k;renderTabs();
-  document.getElementById("doc").textContent=(window._docs&&window._docs[k])?window._docs[k]:"（未生成）";
+  let el=document.getElementById("doc");
+  if(window._docs_html&&window._docs_html[k]){
+    el.classList.add("rendered");
+    el.innerHTML=window._docs_html[k];
+  }else if(window._docs&&window._docs[k]){
+    el.classList.remove("rendered");
+    el.textContent=window._docs[k];
+  }else{
+    el.classList.remove("rendered");
+    el.textContent="（未生成）";
+  }
 }
 
 function handleDocFiles(files){
@@ -1073,6 +1552,9 @@ function buildFormData(){
    "prior_ic_report","audit_reports","board_minutes","prior_defect_log"]
    .forEach(n=>{let e=document.querySelector(`textarea[name=input_${n}]`);if(e)fd.set(`input_${n}`,e.value)});
   _uploadedFiles.forEach(f=>fd.append("files",f));
+  // 外部模型：只有用户明确勾选才随请求发送（服务端还会用 LLM_ENABLED 再拦一次）
+  let lt=document.getElementById("llmToggle");
+  if(lt&&lt.checked)fd.set("use_llm","1");
   return fd;
 }
 
@@ -1082,33 +1564,87 @@ function _toggleDomain(pid,on){
   d.setAttribute("data-on",on?"1":"0");
   d.style.display=on?"":"none";
   d.querySelectorAll("select[name^='q_']").forEach(e=>{if(!on)e.value=""});
+  updateCounters();
 }
 
+function _esc(s){return String(s==null?"":s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]))}
+function _hasKeys(rows,keys){return (rows||[]).some(r=>r&&keys.some(k=>r[k]!==undefined))}
+function _table(cols,rows){
+  if(!rows||!rows.length)return "";
+  let head=cols.map(c=>`<th>${_esc(c[1])}</th>`).join("");
+  let body=rows.map(r=>"<tr>"+cols.map(c=>`<td>${_esc(r[c[0]])}</td>`).join("")+"</tr>").join("");
+  return `<table class="hitl-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
 function _renderHitl(interrupts){
   let box=document.getElementById("hitlPanel"),c=document.getElementById("hitlContent");
   box.style.display="block";
   c.innerHTML=(interrupts||[]).map(it=>{
     let p=it&&it.value!==undefined?it.value:it;
     let d=p&&p.decision_point?p.decision_point:"决策点";
-    let note=p&&p.note?`<div style="color:#92400e;margin-top:4px">${p.note}</div>`:"";
+    let note=p&&p.note?`<div style="color:#92400e;margin-top:4px">${_esc(p.note)}</div>`:"";
     let body="";
-    if(p&&p.findings)body=`<pre style="white-space:pre-wrap">${JSON.stringify(p.findings,null,1)}</pre>`;
-    if(p&&p.defect_table)body=`<pre style="white-space:pre-wrap">${JSON.stringify(p.defect_table,null,1)}</pre>`;
-    return `<div style="margin-bottom:10px"><b>${d}</b>${note}${body}</div>`;
+    // S5 整改方案：此前只认 findings/defect_table，导致第三个决策点面板全空
+    if(p&&_hasKeys(p.findings,["id","risk_id","area","description"]))
+      body+=_table([["id","编号"],["risk_id","编号"],["area","领域"],["description","控制发现"]],p.findings);
+    if(p&&_hasKeys(p.defect_table,["id","area","severity","description"]))
+      body+=_table([["id","编号"],["area","领域"],["severity","等级"],["defect_type","类型"],["description","缺陷描述"]],p.defect_table);
+    if(p&&_hasKeys(p.measures,["id","measure","responsible","deadline"]))
+      body+=_table([["id","编号"],["measure","整改措施"],["responsible","责任"],["deadline","时限"]],p.measures);
+    if(p&&p.summary){
+      let s=p.summary;
+      body+=`<div class="hint" style="margin:4px 0">统计：重大 ${s["重大缺陷"]??0} ｜ 重要 ${s["重要缺陷"]??0} ｜ 一般 ${s["一般缺陷"]??0}</div>`;
+    }
+    if(!body) body=`<pre style="white-space:pre-wrap;font-size:11px">${_esc(JSON.stringify(p,null,1))}</pre>`;
+    return `<div style="margin-bottom:12px"><b>${_esc(d)}</b>${note}${body}</div>`;
   }).join("")||"（无内容）";
+}
+
+function _summaryHtml(s){
+  let eff=s.effectiveness||"未评级";
+  let effColor=eff==="有效"?"#0f6e56":eff==="一般"?"#92400e":"#dc2626";
+  let llmBadge=s.llm_used?'<span class="badge warn">本次已调用外部模型</span>':'<span class="badge ok">未调用外部模型</span>';
+  return `公司：<b>${_esc(s.company||"")}</b> ｜ 有效性：<b style="color:${effColor}">${_esc(eff)}</b> ${llmBadge}<br>`+
+    `发现 <b>${s.findings??0}</b> 项 → 重大 <b>${s.major??0}</b>/重要 <b>${s.important??0}</b>/一般 <b>${s.general??0}</b> ｜ `+
+    `整改闭环 <b>${s.verification_closed??0}/${s.verification_total??0}</b> ｜ 政策待办 <b>${s.policy_count??0}</b> ｜ 内控制度：<b>${s.ic_built?"已生成":"不适用"}</b>`+
+    `<div style="margin-top:6px;font-size:12px;color:#4b5563;border-top:1px dashed #d1d5db;padding-top:6px">`+
+    `产出质量 <b style="color:${(s.quality_score||0)>=80?'#0f6e56':(s.quality_score||0)>=60?'#92400e':'#dc2626'}">${s.quality_score!=null?s.quality_score+' 分':'—'}</b>`+
+    `（${_esc(s.quality_verdict||"未评估")}） ｜ 内控健全度 <b>${s.health_score!=null?s.health_score:'未出分'}</b>`+
+    ` ｜ 风险指数 <b>${s.risk_index!=null?s.risk_index:'未出分'}</b>`+
+    `<br><span style="color:#6b7280">分数仅反映本次检查的可核验程度，不代表被检查方内控的实际水平。</span></div>`;
+}
+function _applyResult(j){
+  window._docs=j.docs||{}; window._docs_html=j.docs_html||null;
+  if(j.case_id)_currentCaseId=j.case_id;
+  let s=j.summary||{};
+  document.getElementById("summary").style.display="block";
+  document.getElementById("summary").innerHTML=_summaryHtml(s);
+  document.getElementById("exportBar").style.display="flex";
+  document.getElementById("caseIdLabel").textContent="案例ID: "+String(_currentCaseId||"").substring(0,8);
+  document.getElementById("evidencePanel").style.display="block";
+  if(_currentCaseId)loadEvidence(_currentCaseId);
+  light(8);_current="report";renderTabs();showDoc("report");
 }
 
 async function runCheckHitl(){
   _hitlThread=null;
-  let fd=buildFormData();
+  resetResult();
+  setRunBusy(true,"启动人工确认…");
   document.getElementById("doc").textContent="检查中（人工确认模式）…";
   try{
+    let fd=buildFormData();
     let r=await fetch("/api/check/hitl",{method:"POST",body:fd});
-    let j=await r.json();
-    if(j.error){document.getElementById("doc").textContent=j.error;return}
+    let j=await readJson(r);
+    if(j.error)throw new Error(j.error);
     if(j.status==="completed"){_finishHitl(j);return}
-    _hitlThread=j.thread_id;_renderHitl(j.interrupts);
-  }catch(e){document.getElementById("doc").textContent="启动失败: "+e}
+    _hitlThread=j.thread_id;
+    _renderHitl(j.interrupts);
+    document.getElementById("doc").textContent="已暂停，等待人工确认（见左侧「待人工确认」面板）";
+    document.getElementById("hitlPanel").scrollIntoView({behavior:"smooth",block:"center"});
+    loadPending();
+  }catch(e){
+    document.getElementById("doc").textContent="启动失败："+e.message;
+    toast("启动失败："+e.message,"err");
+  }finally{setRunBusy(false);}
 }
 
 async function confirmHitl(){
@@ -1119,63 +1655,72 @@ async function confirmHitl(){
   try{
     let r=await fetch("/api/check/hitl/resume",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({thread_id:_hitlThread,decision:decision})});
-    let j=await r.json();
-    if(j.error){document.getElementById("doc").textContent=j.error;return}
-    if(j.status==="completed"){_finishHitl(j);return}
+    let j=await readJson(r);
+    if(j.error)throw new Error(j.error);
+    if(j.status==="completed"){_finishHitl(j);loadPending();return}
     _renderHitl(j.interrupts);document.getElementById("hitlComment").value="";
-  }catch(e){document.getElementById("doc").textContent="恢复失败: "+e}
+    toast("已确认，进入下一个决策点","ok");
+  }catch(e){
+    document.getElementById("doc").textContent="恢复失败："+e.message;
+    toast("恢复失败："+e.message,"err");
+  }
 }
 
-function abandonHitl(){
+async function abandonHitl(){
+  let tid=_hitlThread;
   _hitlThread=null;
   document.getElementById("hitlPanel").style.display="none";
+  if(tid){
+    try{ await fetch("/api/check/hitl/cancel",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({thread_id:tid})}); }catch(e){}
+  }
   document.getElementById("doc").textContent="已放弃本次人工确认流程。";
+  loadPending();
 }
 
 function _finishHitl(j){
   document.getElementById("hitlPanel").style.display="none";
-  window._docs=j.result.docs;
-  let s=j.result.summary;
+  document.getElementById("hitlComment").value="";
+  let result=j.result||{};
+  window._docs=result.docs||{};
+  window._docs_html=result.docs_html||{};
+  // HITL 完成路径此前不写 case_id/证据面板，导致跑完点导出弹"请先运行检查"
+  if(j.case_id){_currentCaseId=j.case_id;}
+  else if(result.case_id){_currentCaseId=result.case_id;}
+  let s=result.summary||{};
   document.getElementById("summary").style.display="block";
-  document.getElementById("summary").innerHTML=
-    `发现 ${s.findings} 项 ｜ 重大 ${s.major} ｜ 重要 ${s.important} ｜ 一般 ${s.general} ｜ 结论：${s.effectiveness||"-"}`;
-  renderTabs();showDoc("report");
+  document.getElementById("summary").innerHTML=_summaryHtml(s);
   document.getElementById("exportBar").style.display="flex";
+  document.getElementById("caseIdLabel").textContent="案例ID: "+String(_currentCaseId||"").substring(0,8);
+  document.getElementById("evidencePanel").style.display="block";
+  if(_currentCaseId)loadEvidence(_currentCaseId);
+  light(8);_current="report";renderTabs();showDoc("report");
+  toast("人工确认流程完成","ok");
 }
 
 async function runCheck(){
   let hitlOn=document.getElementById("hitlToggle")&&document.getElementById("hitlToggle").checked;
   if(hitlOn){return runCheckHitl()}
 
-  let doc=document.getElementById("doc");
-  doc.textContent="检查中…";document.getElementById("llmStatus").innerHTML='<span class="loading"></span> LLM 分析中…';
-  let fd=buildFormData();
-
+  resetResult();
+  setRunBusy(true,"检查中…");
+  let llmOn=document.getElementById("llmToggle")&&document.getElementById("llmToggle").checked&&LLM_SERVER_ENABLED;
+  document.getElementById("llmStatus").innerHTML=llmOn
+    ? '<span class="loading"></span> 已开启外部模型，分析中…'
+    : '<span class="loading"></span> 本地规则引擎运行中（未调用外部模型）…';
   try{
+    let fd=buildFormData();
     let r=await fetch("/api/check",{method:"POST",body:fd});
-    let j=await r.json();
-    window._docs=j.docs;
-    let s=j.summary;
-    _currentCaseId=j.case_id;
+    let j=await readJson(r);
+    if(j.error)throw new Error(j.error);
+    _applyResult(j);
     document.getElementById("llmStatus").textContent="分析完成";
-    document.getElementById("summary").style.display="block";
-    document.getElementById("summary").innerHTML=
-      `公司：<b>${s.company}</b> ｜ 有效性：<b style="color:${s.effectiveness==='有效'?'#0f6e56':s.effectiveness==='一般'?'#92400e':'#dc2626'}">${s.effectiveness||'未评级'}</b><br>`+
-      `发现 <b>${s.findings}</b> 项 → 重大 <b>${s.major}</b>/重要 <b>${s.important}</b>/一般 <b>${s.general}</b> ｜ `+
-      `整改闭环 <b>${s.verification_closed}/${s.verification_total}</b> ｜ 政策待办 <b>${s.policy_count}</b> ｜ 内控制度：<b>${s.ic_built?"已生成":"不适用"}</b>`+
-      `<div style="margin-top:6px;font-size:12px;color:#4b5563;border-top:1px dashed #d1d5db;padding-top:6px">`+
-      `产出质量 <b style="color:${(s.quality_score||0)>=80?'#0f6e56':(s.quality_score||0)>=60?'#92400e':'#dc2626'}">${s.quality_score!=null?s.quality_score+' 分':'—'}</b>`+
-      `（${s.quality_verdict}） ｜ 内控健全度 <b>${s.health_score!=null?s.health_score:'未出分'}</b>`+
-      ` ｜ 风险指数 <b>${s.risk_index!=null?s.risk_index:'未出分'}</b>`+
-      `<br><span style="color:#6b7280">分数仅反映本次检查的可核验程度，不代表被检查方内控的实际水平。</span></div>`;
-    // 显示导出按钮
-    let eb=document.getElementById("exportBar");eb.style.display="flex";
-    document.getElementById("caseIdLabel").textContent="案例ID: "+(j.case_id||"").substring(0,8);
-    // 显示证据面板
-    document.getElementById("evidencePanel").style.display="block";
-    loadEvidence(j.case_id);
-    light(8);_current="defect_table";renderTabs();showDoc("defect_table");
-  }catch(e){doc.textContent="检查失败: "+e;document.getElementById("llmStatus").textContent="失败"}
+    toast("检查完成","ok");
+  }catch(e){
+    document.getElementById("doc").textContent="检查失败："+e.message+"（可修改后重试）";
+    document.getElementById("llmStatus").textContent="失败";
+    toast("检查失败："+e.message,"err");
+  }finally{setRunBusy(false);}
 }
 // ── 智能预填 ──
 async function autoPrefill(){
@@ -1399,11 +1944,42 @@ async function deleteEvidence(evId){
   }catch(e){alert("删除失败: "+e)}
 }
 
-renderSteps();renderTabs();
+renderSteps();renderTabs();updateCounters();loadPending();
+// 问卷/检查域变化时实时刷新覆盖率
+document.addEventListener("change",e=>{
+  if(e.target&&(e.target.matches("select[name^='q_']")||e.target.matches("input[name=check_domains]")))updateCounters();
+});
 </script>
 </body></html>"""
 
-if __name__ == "__main__":
-    port = int(os.getenv("PORT", "8501"))
-    host = os.getenv("HOST", "0.0.0.0")
+def bind_safety_error(host: str, password: str) -> str:
+    """非本机监听但没有口令时，返回拒绝启动的原因；安全则返回空串。"""
+    if not C.is_loopback(host) and not password:
+        return (f"[拒绝启动] HOST={host} 会允许同网络其他人访问，但未设置 "
+                f"WEB_AUTH_PASSWORD。请设置口令，或把 HOST 改回 127.0.0.1。")
+    return ""
+
+
+def main() -> int:
+    """启动工作台。
+
+    安全约束：默认只监听 127.0.0.1；若要对外监听，必须设置 WEB_AUTH_PASSWORD，
+    否则拒绝启动（2.1.0 之前默认 0.0.0.0 且无鉴权，等于把案例库暴露给整个内网）。
+    """
+    _prepare_runtime()
+    host = C.web_host()
+    port = C.web_port()
+    err = bind_safety_error(host, C.web_auth_password())
+    if err:
+        print(err)
+        return 2
+    print(f"内控专项检查工作台 v{C.APP_VERSION} → http://{host}:{port}")
+    print(f"持久化后端：{C.persistence_backend()} ｜ 外部模型："
+          f"{'开启' if C.llm_enabled() else '关闭（默认）'} ｜ 登录："
+          f"{'开启' if _auth_enabled() else '关闭（仅本机）'}")
     app.run(host=host, port=port, debug=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
