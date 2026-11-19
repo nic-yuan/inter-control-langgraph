@@ -1,7 +1,27 @@
 # 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
 > 只记**还没做**的。已完成的在 `ACCEPTANCE.md`、`CHANGELOG.md` 与 git 历史里。
-> 最后更新：2026-11-20（W3 / 2.3.0 后）
+> 最后更新：2026-11-20（W4 / 2.4.0 后）
+
+---
+
+## W4（2.4.0，2026-11-20）已完成 —— 供回溯，勿重复做
+
+- **门 4/门 5 接线（W4-A）**：`gate_output`（Critic 复核 → 封印）进图 `_assemble` 与
+  引擎 `run_specialist_check` 出口；封印后重渲染报告，报告含「独立复核结论 / 红线检查 /
+  契约校验 / 信息不足契约」；页面摘要显示复核状态/评分/是否升人工/是否封印。
+- **guardrails 三模块接入（W4-A）**：`src/guardrails/apply.py` —— 入口拒绝（refusal，
+  越界 422 不落库）、契约披露（contracts，低覆盖 insufficient 自校验）、红线披露（policy）。
+- **G1 真实 LLM（W4-B）**：`llm_live_check` 修复否定后顾与疑问式误报；prompt 加固
+  （S3 禁金额/预算数字、S5 禁清单等级字样）；真实 DeepSeek 连续 3 次 6/6 PASS。
+  守门：`tests/test_w23_safety_wiring.py`（13 项）、`test_w23_guardrails_apply.py`（33 项）、
+  `test_w23_llm_live.py`（19 项）。
+
+### W4 已知缺口
+
+- `risk_dashboard` 契约无完整生产者，审计记 skip。
+- 信封白名单风险：新增结果顶层字段必须同步 `specialist_result.schema.json`。
+- lib 入口 `run_specialist_graph(hitl=True)` 仍是自动批准（计划 W6 修复）。
 
 ---
 

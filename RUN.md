@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，631 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，696 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -228,18 +228,20 @@ WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 631 passed / 1 skipped / 504 subtests（33 个测试文件）
+python -m pytest tests -q              # 696 passed / 2 skipped / 504 subtests（36 个测试文件）
                                        # W1 前基线：422 passed / 1 skipped / 504 subtests（23 个测试文件）
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 python scripts/e2e_check.py            # 端到端 7 场景不变式校验
 python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 exit 1）
 ```
 
-分层：共 **33 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
+分层：共 **36 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
 `test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`；
 W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wizard` 向导与进度 /
 `test_w21_logging` 日志轮转；W3 新增 3 个 W22 守门文件：`test_w22_schema_audit` 契约审计 /
-`test_w22_doc_export` 单篇导出 / `test_w22_result_ui` 结果区与进度计数）——
+`test_w22_doc_export` 单篇导出 / `test_w22_result_ui` 结果区与进度计数；
+W4 新增 3 个 W23 守门文件：`test_w23_safety_wiring` 门4/门5 接线 /
+`test_w23_guardrails_apply` 三模块接入 / `test_w23_llm_live` 越权检测回归）——
 `test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
 `test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、`test_w12_semantics`、
@@ -255,6 +257,10 @@ W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wiz
 2.1.0 的默认姿态是"**最小暴露**"：只监听本机、外部模型关闭、数据留在本地。
 
 ### 6.1 三条硬约束（2.1.0 起强制，不可绕过）
+
+> **安全层（2.4.0 起）**：产出报告在落盘前经门 4 Critic 复核（评分/争议/是否升人工）
+> 与门 5 封印；报告自带「独立复核结论 / 红线检查 / 契约校验」章节；越界请求在入口
+> 被拒绝（422，不写案例库）。
 
 1. **默认只绑本机**：`HOST` 默认 `127.0.0.1`，同一网络的其它机器默认访问不到。
 2. **对外监听必须设口令**：设 `HOST=0.0.0.0`（或任何非回环地址）而没设

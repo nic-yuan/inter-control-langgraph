@@ -5,6 +5,46 @@
 
 ---
 
+## [2.4.0] - 2026-11-20
+
+W4「安全层落进主链路」。核心判断：**安全层写好了不等于在跑**——2.3.0 之前门 4 Critic /
+门 5 封印只在 e2e 脚本里执行，14 份契约只有审计、guardrails 三模块零调用。
+本轮把五道门真正接到图与引擎两条出口，并让每份报告自带复核结论与红线披露。
+
+### 新增（Added）
+
+- **门 4/门 5 接线**：图路径 `_assemble` 与确定性引擎 `run_specialist_check` 出口执行
+  `gate_output`（Critic 复核 → 封印），封印后**重渲染报告**，因此报告新增
+  「独立复核结论 / 红线检查 / 契约校验 / 信息不足契约」章节；页面摘要显示复核状态与分数、
+  是否升人工、是否封印、红线与契约结果。
+- **guardrails 三模块接入**：新增 `src/guardrails/apply.py`——
+  ① 入口拒绝（refusal）：越界/越权请求返回 422 且不落案例库；
+  ② 契约披露（contracts）：低覆盖时生成 `insufficient` 契约并自校验，
+  可结论时按最小信息集报告缺失项；
+  ③ 红线披露（policy）：R1/R2/R3 三条红线结论进入 `guardrails.redline_checks` 与报告。
+- **G1 真实 LLM 验收**：`scripts/llm_live_check.py` 修复两类误报（否定后顾缺失、
+  疑问式表格行），并加固 prompt——S3 禁止在 `resource_needed` 输出金额/预算数字，
+  S5 禁止清单出现"重大/重要/一般缺陷"等定级字样。加固后真实 DeepSeek **连续 3 次 6/6 PASS**。
+  新增 `tests/test_w23_llm_live.py`（19 项，纯本地；真实调用 `RUN_LLM_LIVE=1` 才跑）。
+
+### 变更（Changed）
+
+- 版本号 `APP_VERSION` 升至 **2.4.0**。
+- 引擎路径安全层执行顺序修正：先补 `specialist_result` 信封，再进门槛，
+  避免"缺 output_type"被误判为 Schema 失败。
+
+### 未实测 / 已知
+
+- `risk_dashboard` 契约仍无完整生产者，审计记 `skip`（不伪造通过）。
+- 信封白名单风险不变：新增结果顶层字段必须同步 `specialist_result.schema.json`。
+
+### 测试（Tests）
+
+- **全量回归**：**696 passed / 2 skipped / 504 subtests / 0 failed（36 个测试文件）**；
+  e2e 7/7；`g0_check` 10/10；真实 LLM 6/6（连续 3 次）。
+
+---
+
 ## [2.3.0] - 2026-11-20
 
 W3「契约与结果区」。核心判断：**能出文档不等于能复核**——2.2.0 之前 14 份 Schema 只有
