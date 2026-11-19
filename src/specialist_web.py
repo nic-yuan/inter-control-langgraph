@@ -12,7 +12,7 @@
 访问：http://127.0.0.1:8501
 """
 
-import os, sys, json, io, hmac, secrets, time
+import os, sys, json, io, hmac, secrets, time, threading, uuid
 from typing import Dict, Any
 from flask import (Flask, request, jsonify, Response, send_file,
                    session, redirect)
@@ -110,6 +110,89 @@ class _LazyStore:
 
 
 _store = _LazyStore()
+
+
+def create_app():
+    """WSGI 工厂（waitress / gunicorn 使用）：返回已配置的 Flask app。"""
+    return app
+
+
+# ---------------------------------------------------------------------------
+# 异步检查任务：让中栏的 S0–S8 进度变成真实进度而不是装饰
+# ---------------------------------------------------------------------------
+
+_CHECK_TASKS: Dict[str, Dict[str, Any]] = {}
+_CHECK_TASKS_LOCK = threading.Lock()
+_TASK_TTL_SECONDS = 3600
+
+
+def _task_cleanup() -> None:
+    now = time.time()
+    with _CHECK_TASKS_LOCK:
+        for tid in [k for k, v in _CHECK_TASKS.items()
+                    if now - (v.get("updated") or 0) > _TASK_TTL_SECONDS]:
+            _CHECK_TASKS.pop(tid, None)
+
+
+def _task_set(task_id: str, **kw) -> None:
+    with _CHECK_TASKS_LOCK:
+        t = _CHECK_TASKS.setdefault(task_id, {})
+        t.update(kw)
+        t["updated"] = time.time()
+
+
+def _task_get(task_id: str):
+    with _CHECK_TASKS_LOCK:
+        t = _CHECK_TASKS.get(task_id)
+        return dict(t) if t else None
+
+
+def _run_check_task(task_id: str, case: Dict[str, Any], use_llm: bool) -> None:
+    """后台线程跑一次检查，按节点回调更新进度，最后持久化并回传结果。"""
+    started = time.time()
+    try:
+        from src.graph.specialist_workflow import NODE_TO_STEP, run_specialist_graph_stream
+
+        def on_node(node: str, phase: str) -> None:
+            step = NODE_TO_STEP.get(node, 0)
+            with _CHECK_TASKS_LOCK:
+                t = _CHECK_TASKS.get(task_id)
+                if not t:
+                    return
+                t["node"] = node
+                t["phase"] = phase
+                t["step"] = max(int(t.get("step") or 0), step)
+                t["updated"] = time.time()
+                ev = t.setdefault("events", [])
+                ev.append({"node": node, "phase": phase,
+                           "t": round(time.time() - started, 2)})
+                del ev[:-50]
+
+        _task_set(task_id, status="running", started_at=started, step=0,
+                  node="", phase="", elapsed_s=0)
+        out = run_specialist_graph_stream(case, use_llm=use_llm, on_node=on_node)
+        s = out["summary"]
+        docs = out["docs"]
+        summary = {
+            "company": s["company"], "findings": s["findings"],
+            "major": s["major"], "important": s["important"], "general": s["general"],
+            "effectiveness": s.get("effectiveness", ""),
+            "verification_closed": s["verification_closed"],
+            "verification_total": s["verification_total"],
+            "policy_count": s["policy_count"], "ic_built": s["ic_built"],
+            "llm_used": bool(s.get("use_llm", use_llm)),
+        }
+        summary.update(_score_summary(out))
+        case_id = _store.save_case(case, {"summary": summary, **out}, docs)
+        _task_set(task_id, status="done", step=8, phase="done",
+                  elapsed_s=round(time.time() - started, 2),
+                  result={"summary": summary, "docs": docs,
+                          "docs_html": _docs_html(docs), "case_id": case_id})
+    except Exception as e:  # 后台失败必须可见，不能静默
+        app.logger.exception("异步检查失败")
+        _task_set(task_id, status="failed",
+                  error=f"{type(e).__name__}: {e}",
+                  elapsed_s=round(time.time() - started, 2))
 
 _RUNTIME_READY = False
 
@@ -594,6 +677,39 @@ def api_check():
     case_id = _store.save_case(case, result, docs)
     return jsonify({"summary": summary, "docs": docs,
                     "docs_html": _docs_html(docs), "case_id": case_id})
+
+
+# ---------------------------------------------------------------------------
+# 异步检查（工作台实时进度）：start → progress 轮询
+# ---------------------------------------------------------------------------
+
+@app.route("/api/check/start", methods=["POST"])
+def api_check_start():
+    form = request.form if request.form else request.get_json(force=True, silent=True) or {}
+    if not str(form.get("company", "") or "").strip():
+        return jsonify({"error": "公司名称不能为空"}), 400
+    uploaded_files, uploaded_interviews = _collect_uploads(form)
+    case = _build_case(form, uploaded_files, uploaded_interviews)
+    use_llm = _form_use_llm(form)
+    _task_cleanup()
+    task_id = "chk-" + uuid.uuid4().hex[:12]
+    _task_set(task_id, status="queued", created=time.time(), elapsed_s=0, step=0)
+    th = threading.Thread(target=_run_check_task,
+                          args=(task_id, case, use_llm), daemon=True)
+    th.start()
+    return jsonify({"task_id": task_id, "status": "queued"})
+
+
+@app.route("/api/check/progress/<task_id>")
+def api_check_progress(task_id):
+    task = _task_get(task_id)
+    if not task:
+        return jsonify({"error": "任务不存在或已过期"}), 404
+    payload = {k: task.get(k) for k in
+               ("status", "step", "node", "phase", "elapsed_s", "error")}
+    if task.get("status") == "done":
+        payload["result"] = task.get("result")
+    return jsonify(payload)
 
 
 # ---------------------------------------------------------------------------
@@ -1114,6 +1230,19 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 .hitl-table{width:100%;border-collapse:collapse;font-size:11px;margin:4px 0}
 .hitl-table th,.hitl-table td{border:1px solid #fcd34d;padding:3px 6px;text-align:left;vertical-align:top}
 .hitl-table th{background:#fef3c7}
+/* ---- 2.2.0 W2：填写向导 ---- */
+.wizard-head{display:flex;gap:6px;margin-bottom:10px;position:sticky;top:0;background:#fff;z-index:6;padding-bottom:6px}
+.wstep{flex:1;text-align:center;border:1px solid #e5e7eb;border-radius:8px;padding:5px 4px;font-size:11px;color:#6b7280;cursor:pointer;background:#f9fafb;line-height:1.3}
+.wstep b{display:block;font-size:13px;color:#9ca3af}
+.wstep.active{border-color:#0c447c;background:#eff6ff;color:#0c447c}
+.wstep.active b{color:#0c447c}
+.wstep.done{border-color:#0f6e56;background:#f0fdf4;color:#0f6e56}
+.wstep.done b{color:#0f6e56}
+.wizard-step[hidden]{display:none}
+.wizard-nav{position:sticky;bottom:0;background:#fff;border-top:1px solid #e5e7eb;padding:8px 0 4px;margin-top:10px;display:flex;align-items:center;gap:8px;z-index:6}
+.wizard-nav .hint{flex:1;text-align:center}
+.wizard-nav button{margin-top:0;padding:7px 16px}
+.dot.active{background:#f59e0b;box-shadow:0 0 0 3px #fef3c7}
 @media (max-width:1180px){.wrap{flex-wrap:wrap}.left,.right{max-height:none;flex:1 1 100%}.mid{flex:1 1 100%}}
 @media print{
   header,#pendingBanner,.col.left,.col.mid,#exportBar,#tabs,#evidencePanel,#hitlPanel,.run-bar{display:none!important}
@@ -1136,6 +1265,13 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 <div class="wrap">
   <!-- ====== 左栏：基础信息 + 上传 ====== -->
   <div class="col left">
+    <div class="wizard-head">
+      <div class="wstep active" data-w="1" onclick="showWizard(1)"><b>1</b><span>基础信息</span></div>
+      <div class="wstep" data-w="2" onclick="showWizard(2)"><b>2</b><span>检查域/问卷</span></div>
+      <div class="wstep" data-w="3" onclick="showWizard(3)"><b>3</b><span>材料与访谈</span></div>
+      <div class="wstep" data-w="4" onclick="showWizard(4)"><b>4</b><span>运行</span></div>
+    </div>
+    <div class="wizard-step" data-w="1">
     <h3>第一层：基础信息</h3>
     <label>公司名称 *</label><input id="company" value="星海跨境贸易（深圳）有限公司">
     <label>主营业务</label><input id="main_business" value="通过 Temu/Amazon 向欧美销售家居用品">
@@ -1170,9 +1306,13 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <label class="chk"><input type="checkbox" name="markets" value="东南亚">东南亚</label>
     </div>
     <label class="chk"><input type="checkbox" name="has_existing_system"> 公司已有内控制度</label>
+    </div>
 
+    <div class="wizard-step" data-w="2" hidden>
     __QUESTIONNAIRE_SECTION__
+    </div>
 
+    <div class="wizard-step" data-w="3" hidden>
     <div class="section">
       <h3>第三层：行业标准输入资料（13 项）</h3>
       <p style="font-size:11px;color:#9ca3af;margin:0 0 6px">以下资料有助于更精准的内控检查。可直接填写文字描述，或上传文件后由系统解析。未提供的项将自动标记为"资料缺失"。</p>
@@ -1234,8 +1374,11 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
       <label style="margin-top:8px">粘贴访谈记录（Q: / A: 格式）</label>
       <textarea id="interviewText" rows="4" placeholder="问：公司是否有书面的内控政策？&#10;答：没有，都是口头约定。&#10;&#10;问：采购下单前有独立审批吗？&#10;答：采购经理自己决定，没有第二人审核。"></textarea>
     </div>
+    </div>
 
+    <div class="wizard-step" data-w="4" hidden>
     <div class="section">
+      <div id="runSummary" class="sum" style="font-size:12px">运行前检查清单</div>
       <label style="display:flex;align-items:center;gap:6px;font-size:12px">
         <input type="checkbox" id="hitlToggle" style="width:auto"> 启用人工确认（S2/S3 控制发现 · S4 缺陷分级 · S5 整改方案）
       </label>
@@ -1260,12 +1403,20 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
         </div>
       </div>
     </div>
+    </div>
+
+    <div class="wizard-nav">
+      <button type="button" class="secondary" id="btnPrev" onclick="wizardPrev()">上一步</button>
+      <span id="wizardHint" class="hint"></span>
+      <button type="button" id="btnNext" onclick="wizardNext()">下一步</button>
+    </div>
   </div>
 
   <!-- ====== 中栏：进度 ====== -->
   <div class="col mid">
     <h3>检查进度</h3>
     <div id="steps"></div>
+    <div id="liveProgress" class="hint" style="margin-top:8px">运行后显示 S0–S8 实时进度。</div>
     <div style="margin-top:10px;font-size:11px;color:#9ca3af" id="llmStatus"></div>
   </div>
 
@@ -1375,6 +1526,8 @@ function updateCounters(){
   if(hint) hint.textContent = total
     ? `已答 ${answered}/${total}，覆盖率 ${pct}%${pct<30?"（建议至少 30% 再运行）":""}`
     : "尚未运行。建议先填完问卷并上传材料。";
+  let wh=document.getElementById("wizardHint");
+  if(wh&&_wizardStep===2) wh.textContent=`已答 ${answered}/${total}（${pct}%）${pct<30?" · <30% 只会判「无法评定」":""}`;
 }
 function pickAllDomains(on){
   _domainBoxes().forEach(c=>{c.checked=on;_toggleDomain(c.value,on)});
@@ -1393,7 +1546,91 @@ async function pickRecommendedDomains(){
   }catch(e){ toast("推荐域加载失败："+e.message,"err"); }
 }
 
-// ---- 待人工确认任务（断点续跑） ----
+// ---- 填写向导（2.2.0 W2）：4 步 + 粘性导航 + 真实进度 ----
+let _wizardStep=1;
+const WIZARD_STEPS=4;
+function _wizardValidate(step){
+  if(step===1){
+    let c=document.getElementById("company");
+    if(c&&!c.value.trim()){toast("请先填写公司名称","err");c.focus();return false}
+  }
+  return true;
+}
+function showWizard(n){
+  if(n<1||n>WIZARD_STEPS)return;
+  if(n>1&&!_wizardValidate(1))return;
+  _wizardStep=n;
+  document.querySelectorAll(".wizard-step").forEach(el=>{el.hidden=String(el.dataset.w)!==String(n)});
+  document.querySelectorAll(".wstep").forEach(el=>{
+    let w=Number(el.dataset.w);
+    el.classList.toggle("active",w===n);
+    el.classList.toggle("done",w<n);
+  });
+  let prev=document.getElementById("btnPrev"),next=document.getElementById("btnNext");
+  if(prev)prev.style.visibility=(n===1?"hidden":"visible");
+  if(next)next.textContent=(n===WIZARD_STEPS?"开始专项检查 ▶":"下一步 ▶");
+  let hint=document.getElementById("wizardHint");
+  if(hint)hint.textContent=(n===1?"填写公司基本信息（带 * 必填）":
+    n===2?"作答问卷；覆盖率低于 30% 只会判「无法评定」":
+    n===3?"可粘贴材料或上传文件；未提供项会标记资料缺失":
+    "确认配置后开始检查；外部模型默认关闭");
+  if(n===2)updateCounters();
+  if(n===4)_updateReadiness();
+  let col=document.querySelector(".col.left");
+  if(col)col.scrollTop=0;
+}
+function wizardNext(){if(_wizardStep<WIZARD_STEPS)showWizard(_wizardStep+1);else runCheck();}
+function wizardPrev(){showWizard(_wizardStep-1);}
+function _updateReadiness(){
+  let sels=_visibleSelects(),answered=sels.filter(s=>s.value).length,total=sels.length;
+  let pct=total?Math.round(answered*100/total):0;
+  let hitl=document.getElementById("hitlToggle")&&document.getElementById("hitlToggle").checked;
+  let llm=document.getElementById("llmToggle")&&document.getElementById("llmToggle").checked;
+  let mats=Array.from(document.querySelectorAll("textarea[name^='input_']")).filter(t=>t.value.trim()).length;
+  let files=_uploadedFiles.length;
+  let company=((document.getElementById("company")||{}).value||"").trim();
+  let domCount=_activeDomains().length,domTotal=_domainBoxes().length;
+  let el=document.getElementById("runSummary");
+  if(el){
+    let ok=v=>v?'<span style="color:#0f6e56">✓</span>':'<span style="color:#dc2626">!</span>';
+    el.innerHTML=`<b>运行前检查清单</b><br>`+
+      `${ok(company)} 公司名称：${_esc(company||"未填写")}<br>`+
+      `${ok(domCount>0)} 检查域：${domCount}/${domTotal} 个<br>`+
+      `${ok(pct>=30)} 问卷覆盖：${answered}/${total}（${pct}%）${pct<30?" — 低于 30% 只会判「无法评定」":""}<br>`+
+      `${ok(mats>0||files>0)} 输入材料：已填 ${mats} 项${files?`，待解析文件 ${files} 个`:""}<br>`+
+      `人工确认：<b>${hitl?"开启":"关闭"}</b> ｜ 外部模型：<b>${llm?"开启（材料将发送至外部）":"关闭"}</b>`;
+  }
+  let hint=document.getElementById("wizardHint");
+  if(hint)hint.textContent=`已答 ${answered}/${total}（${pct}%）· 人工确认 ${hitl?"开":"关"} · 外部模型 ${llm?"开":"关"}`;
+}
+
+// ---- 中栏真实进度：start + 轮询 ----
+function _setLive(text){let el=document.getElementById("liveProgress");if(el)el.innerHTML=text;}
+function _paintProgress(step,phase){
+  STEPS.forEach(([k],i)=>{
+    let d=document.getElementById("dot-"+k);if(!d)return;
+    d.classList.remove("active");
+    if(i<step||(i===step&&phase==="done"))d.classList.add("done");
+    if(i===step&&phase!=="done")d.classList.add("active");
+  });
+}
+async function _pollProgress(taskId){
+  let started=Date.now();
+  while(true){
+    await new Promise(r=>setTimeout(r,700));
+    let r=await fetch("/api/check/progress/"+taskId);
+    let j=await readJson(r);
+    if(j.error)throw new Error(j.error);
+    if(j.result)return j.result;
+    if(j.status==="failed")throw new Error(j.error||"检查失败");
+    let step=Number(j.step||0),node=j.node||"",phase=j.phase||"";
+    _paintProgress(step,phase);
+    let label=(STEPS[step]?STEPS[step][0]+" "+STEPS[step][1]:"准备中");
+    _setLive(`<span class="loading"></span> ${label}${node?" · "+node:""}（${j.elapsed_s||0}s）`);
+    if(Date.now()-started>10*60*1000)throw new Error("检查超时（10 分钟）");
+  }
+}
+
 async function loadPending(){
   try{
     let r=await fetch("/api/check/hitl/pending");
@@ -1442,7 +1679,7 @@ fetch("/api/status").then(r=>r.json()).then(s=>{
                              : '<span class="badge warn">外部模型 关闭</span>';
   b.innerHTML=(s.langgraph?'<span class="badge ok">LangGraph</span> ':'<span class="badge warn">No Graph</span> ')+
     llmTxt+' '+(s.upload?'<span class="badge ok">Upload</span>':'')+
-    ` <span class="hint">v${s.version}</span>`;
+    ` <span style="font-size:11px;opacity:.75">v${s.version}</span>`;
   let lt=document.getElementById("llmToggle");
   if(lt){
     lt.disabled = !s.llm_enabled;
@@ -1708,17 +1945,22 @@ async function runCheck(){
   document.getElementById("llmStatus").innerHTML=llmOn
     ? '<span class="loading"></span> 已开启外部模型，分析中…'
     : '<span class="loading"></span> 本地规则引擎运行中（未调用外部模型）…';
+  _setLive('<span class="loading"></span> 正在启动检查…');
   try{
     let fd=buildFormData();
-    let r=await fetch("/api/check",{method:"POST",body:fd});
+    // 2.2.0：走异步任务 + 轮询，中栏 S0–S8 显示真实节点进度
+    let r=await fetch("/api/check/start",{method:"POST",body:fd});
     let j=await readJson(r);
     if(j.error)throw new Error(j.error);
-    _applyResult(j);
+    let result=await _pollProgress(j.task_id);
+    _applyResult(result);
+    _setLive("✅ 检查完成（耗时见汇总）");
     document.getElementById("llmStatus").textContent="分析完成";
     toast("检查完成","ok");
   }catch(e){
     document.getElementById("doc").textContent="检查失败："+e.message+"（可修改后重试）";
     document.getElementById("llmStatus").textContent="失败";
+    _setLive("❌ "+e.message);
     toast("检查失败："+e.message,"err");
   }finally{setRunBusy(false);}
 }
@@ -1944,7 +2186,7 @@ async function deleteEvidence(evId){
   }catch(e){alert("删除失败: "+e)}
 }
 
-renderSteps();renderTabs();updateCounters();loadPending();
+renderSteps();renderTabs();updateCounters();loadPending();showWizard(1);
 // 问卷/检查域变化时实时刷新覆盖率
 document.addEventListener("change",e=>{
   if(e.target&&(e.target.matches("select[name^='q_']")||e.target.matches("input[name=check_domains]")))updateCounters();
@@ -1967,6 +2209,11 @@ def main() -> int:
     否则拒绝启动（2.1.0 之前默认 0.0.0.0 且无鉴权，等于把案例库暴露给整个内网）。
     """
     _prepare_runtime()
+    try:
+        from src.utils.logger import setup_logging_from_env
+        setup_logging_from_env()
+    except Exception as e:  # 日志初始化失败不得阻止启动
+        print(f"[警告] 日志初始化失败：{e}")
     host = C.web_host()
     port = C.web_port()
     err = bind_safety_error(host, C.web_auth_password())
@@ -1977,6 +2224,21 @@ def main() -> int:
     print(f"持久化后端：{C.persistence_backend()} ｜ 外部模型："
           f"{'开启' if C.llm_enabled() else '关闭（默认）'} ｜ 登录："
           f"{'开启' if _auth_enabled() else '关闭（仅本机）'}")
+    wsgi = str(os.getenv("WSGI_SERVER", "waitress") or "waitress").lower()
+    if wsgi in ("flask", "dev", "development"):
+        print("开发模式：Flask 内置服务器（生产请设 WSGI_SERVER=waitress）")
+    elif wsgi != "waitress":
+        print(f"[警告] 未知 WSGI_SERVER={wsgi}，回退 Flask 开发服务器")
+        wsgi = "flask"
+    if wsgi == "waitress":
+        try:
+            from waitress import serve
+            threads = max(1, C.env_int("WAITRESS_THREADS", 4) or 4)
+            print(f"生产模式：waitress（threads={threads}）")
+            serve(app, host=host, port=port, threads=threads)
+            return 0
+        except ImportError:
+            print("[提示] 未安装 waitress（pip install waitress），回退 Flask 开发服务器。")
     app.run(host=host, port=port, debug=False)
     return 0
 

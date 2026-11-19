@@ -57,12 +57,37 @@ CREATE INDEX IF NOT EXISTS idx_evidence_case ON evidence_files(case_id);
 """
 
 
+def _remove_file_quietly(path: Optional[str]) -> bool:
+    """删除单个物理文件；不存在或删不掉都返回 False（不抛异常）。
+
+    删除接口的返回值语义是"数据库记录是否删掉"，不能因为一个文件已被
+    手工清理过就让接口报错，否则前端会误以为删除失败而重试。
+    """
+    if not path:
+        return False
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
 class Store:
     """SQLite 数据存储，进程内单例。"""
 
-    def __init__(self, db_path: str = None):
+    def __init__(self, db_path: str = None, evidence_dir: str = None):
         self.db_path = db_path or _DB_PATH
-        self.evidence_dir = _EVIDENCE_DIR
+        if db_path:
+            os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
+        if evidence_dir:
+            self.evidence_dir = evidence_dir
+        elif db_path:
+            # 自定义数据库路径时，证据默认与库文件同级的 evidence/（避免写进仓库 data/）
+            self.evidence_dir = os.path.join(
+                os.path.dirname(os.path.abspath(self.db_path)), "evidence")
+        else:
+            self.evidence_dir = _EVIDENCE_DIR
+        os.makedirs(self.evidence_dir, exist_ok=True)
         self._init_schema()
 
     def _init_schema(self):
@@ -163,12 +188,23 @@ class Store:
         return [dict(r) for r in rows]
 
     def delete_case(self, case_id: str) -> bool:
-        """删除案例（级联删除证据文件记录）。"""
+        """删除案例及其全部证据（DB 记录 + 磁盘文件）。
+
+        先在同一事务里删证据记录与案例行，提交成功后再逐个删除物理文件：
+        顺序不能反——若先删文件而事务回滚，就会留下"有记录没文件"的脏数据。
+        文件已被手工删除 / 无法删除时不报错（返回仍以案例行是否删掉为准）。
+        """
         with self._conn() as c:
+            rows = c.execute(
+                "SELECT file_path FROM evidence_files WHERE case_id = ?", (case_id,)
+            ).fetchall()
             cur = c.execute("DELETE FROM specialist_cases WHERE id = ?", (case_id,))
-            # 删除关联证据文件
+            # 删除关联证据文件记录
             c.execute("DELETE FROM evidence_files WHERE case_id = ?", (case_id,))
-            return cur.rowcount > 0
+            deleted = cur.rowcount > 0
+        for row in rows:
+            _remove_file_quietly(row["file_path"])
+        return deleted
 
     def count_cases(self) -> int:
         with self._conn() as c:
@@ -242,19 +278,17 @@ class Store:
         return row["file_path"] if row else None
 
     def delete_evidence(self, evidence_id: str) -> bool:
-        """删除证据文件（磁盘 + 记录）。"""
+        """删除证据文件（磁盘 + 记录）。文件已不存在时仍继续删记录。"""
         with self._conn() as c:
             row = c.execute(
                 "SELECT file_path FROM evidence_files WHERE id = ?", (evidence_id,)
             ).fetchone()
             if not row:
                 return False
-            try:
-                os.remove(row["file_path"])
-            except OSError:
-                pass
+            file_path = row["file_path"]
             c.execute("DELETE FROM evidence_files WHERE id = ?", (evidence_id,))
-            return True
+        _remove_file_quietly(file_path)
+        return True
 
     # ------------------------------------------------------------------
     # Helpers

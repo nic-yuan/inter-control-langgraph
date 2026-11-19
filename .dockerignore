@@ -20,4 +20,9 @@ htmlcov
 .coverage
 data
 data/
+# 运行期产物：日志（2.2.0 文件轮转）与导出结果由 compose volume 提供，不进构建上下文
+logs
+logs/
+output
+output/
 .meoo

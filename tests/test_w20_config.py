@@ -200,7 +200,11 @@ class TestEnvReaders(_EnvTestBase):
             self.assertFalse(C.is_loopback(host), f"{host} 不应视为本机回环")
 
     def test_10_版本号(self):
-        self.assertEqual(C.APP_VERSION, "2.1.0")
+        # W1 的验收口径是"APP_VERSION 存在且 >= 2.1.0"；W2 起版本会继续上调，
+        # 因此这里断言下界而不是钉死某个值（钉死会让每次发版都误报）。
+        parts = tuple(int(x) for x in C.APP_VERSION.split("."))
+        self.assertGreaterEqual(parts, (2, 1, 0),
+                                f"APP_VERSION={C.APP_VERSION} 低于 2.1.0")
 
 
 class TestPersistenceBackendSelection(_EnvTestBase):

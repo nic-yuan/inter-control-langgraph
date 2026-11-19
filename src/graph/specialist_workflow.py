@@ -728,35 +728,60 @@ def cancel_specialist_run(thread_id: str) -> bool:
     return True
 
 
-def create_specialist_workflow(hitl: bool = False, use_llm: bool = False) -> Any:
+def create_specialist_workflow(hitl: bool = False, use_llm: bool = False,
+                               on_node=None) -> Any:
     """构建专项检查 StateGraph。
 
     Args:
         hitl: 是否启用 HITL 人工确认（使用持久化检查点）
         use_llm: 是否启用 LLM 增强节点（白话解读/建议增强/报告润色）
+        on_node: 可选进度回调 on_node(node_name, phase)，phase 为 "start"/"done"。
+                 只包裹节点函数、不改变图结构与节点返回，用于工作台展示 S0–S8 实时进度。
     """
     wf = StateGraph(ComplianceCheckState)
 
+    def _wrap(name, fn):
+        """给节点函数套一层进度回调（异常绝不影响主流程）。"""
+        if on_node is None:
+            return fn
+
+        def _wrapped(state):
+            try:
+                on_node(name, "start")
+            except Exception:  # pragma: no cover - 进度回调失败不得影响检查
+                pass
+            out = fn(state)
+            try:
+                on_node(name, "done")
+            except Exception:  # pragma: no cover
+                pass
+            return out
+
+        return _wrapped
+
     # 确定性引擎节点
-    wf.add_node("specialist_scope", specialist_scope)
-    wf.add_node("specialist_file_analysis", specialist_file_analysis)
-    wf.add_node("specialist_interview_analysis", specialist_interview_analysis)
-    wf.add_node("specialist_assess", specialist_assess)
-    wf.add_node("specialist_grade", specialist_grade)
-    wf.add_node("specialist_remediate", specialist_remediate)
-    wf.add_node("specialist_verify", specialist_verify)
-    wf.add_node("specialist_build_system", specialist_build_system)
-    wf.add_node("specialist_report", specialist_report)
+    wf.add_node("specialist_scope", _wrap("specialist_scope", specialist_scope))
+    wf.add_node("specialist_file_analysis",
+                _wrap("specialist_file_analysis", specialist_file_analysis))
+    wf.add_node("specialist_interview_analysis",
+                _wrap("specialist_interview_analysis", specialist_interview_analysis))
+    wf.add_node("specialist_assess", _wrap("specialist_assess", specialist_assess))
+    wf.add_node("specialist_grade", _wrap("specialist_grade", specialist_grade))
+    wf.add_node("specialist_remediate", _wrap("specialist_remediate", specialist_remediate))
+    wf.add_node("specialist_verify", _wrap("specialist_verify", specialist_verify))
+    wf.add_node("specialist_build_system",
+                _wrap("specialist_build_system", specialist_build_system))
+    wf.add_node("specialist_report", _wrap("specialist_report", specialist_report))
 
     wf.set_entry_point("specialist_scope")
 
     # LLM 增强节点（可选）
     llm_ok = use_llm and _ensure_llm_nodes()
     if llm_ok:
-        wf.add_node("llm_checklist", _llm_checklist_node)
-        wf.add_node("llm_risk", _llm_risk_node)
-        wf.add_node("llm_rectification", _llm_rectification_node)
-        wf.add_node("llm_followup", _llm_followup_node)
+        wf.add_node("llm_checklist", _wrap("llm_checklist", _llm_checklist_node))
+        wf.add_node("llm_risk", _wrap("llm_risk", _llm_risk_node))
+        wf.add_node("llm_rectification", _wrap("llm_rectification", _llm_rectification_node))
+        wf.add_node("llm_followup", _wrap("llm_followup", _llm_followup_node))
 
     # ---- 边：LLM 增强模式 ----
     if llm_ok:
@@ -969,6 +994,38 @@ def _questionnaire_coverage(state: Dict[str, Any]) -> Dict[str, Any]:
         "known_key_count": len(known),
         "unrecognized_count": len(unrecognized),
     }
+
+
+# 节点 → 工作台步骤（S0–S8 索引）映射。
+# 中栏"检查进度"此前只在结束后一次性点亮全部圆点（装饰），
+# 有了这张映射，进度回调才能真正把当前节点翻译成"正走到哪一步"。
+NODE_TO_STEP: Dict[str, int] = {
+    "specialist_scope": 0,             # S0 立项与范围
+    "specialist_file_analysis": 1,     # S1 了解与资料
+    "specialist_interview_analysis": 1,
+    "llm_checklist": 1,
+    "specialist_assess": 3,            # S2 风险识别 / S3 控制测试
+    "specialist_grade": 4,             # S4 缺陷认定
+    "specialist_remediate": 5,         # S5 整改建议
+    "llm_rectification": 5,
+    "specialist_verify": 6,            # S6 整改验证
+    "specialist_report": 7,            # S7 检查报告
+    "llm_followup": 7,
+    "specialist_build_system": 8,      # S8 从零建制度
+}
+
+
+def run_specialist_graph_stream(case: Dict[str, Any], use_llm: bool = False,
+                                on_node=None) -> Dict[str, Any]:
+    """与 `run_specialist_graph` 等价，但带逐节点进度回调（工作台实时进度用）。
+
+    回调 on_node(node_name, "start"|"done") 只做展示，任何异常都被吞掉，
+    不影响确定性结论（与 use_llm=False 时零 LLM 调用的约束不冲突）。
+    """
+    initial = _case_to_state(case, False, use_llm=use_llm)
+    wf = create_specialist_workflow(hitl=False, use_llm=use_llm, on_node=on_node)
+    result = wf.invoke(initial)
+    return _assemble(dict(result))
 
 
 def run_specialist_graph(case: Dict[str, Any], hitl: bool = False,
