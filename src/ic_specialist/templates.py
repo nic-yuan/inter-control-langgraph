@@ -626,6 +626,31 @@ def render_guardrails_block(result: Dict[str, Any]) -> str:
         if crit.get("requires_human_review"):
             lines.append(f"- **须人工复核**：{crit.get('human_review_reason','')}")
 
+    # 红线检查（policy.screen 的落地披露，W4）
+    red = (result.get("guardrails") or {}).get("redline_checks") or []
+    if red:
+        lines += ["", "### 红线检查", ""]
+        for r in red[:6]:
+            detail = f"（{r.get('detail')}）" if r.get("detail") else ""
+            lines.append(f"- {r.get('redline','')}：{r.get('result','')}{detail}")
+
+    # 契约校验摘要（W3 审计 + W4 可见）
+    audit = (result.get("guardrails") or {}).get("schema_audit") or {}
+    if audit:
+        lines += ["", "### 契约校验", ""]
+        lines.append(
+            f"- 已校验 {audit.get('checked',0)} 份，通过 {audit.get('passed',0)}，"
+            f"失败 {audit.get('failed',0)}，跳过 {audit.get('skipped',0)}（skip 不计通过）")
+
+    # 信息不足契约（contracts 的落地披露，W4）
+    ic = (result.get("guardrails") or {}).get("insufficient_contract") or {}
+    contract = ic.get("contract") or {}
+    if contract:
+        lines += ["", "### 信息不足契约", ""]
+        lines.append(f"- 状态：{contract.get('status','')}（契约校验：{ic.get('valid')}）")
+        for f in (contract.get("required_fields") or [])[:10]:
+            lines.append(f"- 需补充：{f}")
+
     return "\n".join(lines)
 
 

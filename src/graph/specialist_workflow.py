@@ -934,10 +934,47 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         "quality": quality,
         "dashboard": state_summary,
     }
+    # W4-A：门 4（Critic 复核）+ 门 5（封印）接入主链路。
+    # 报告里的「独立复核结论」章节只有在 is_sealed(result) 时才渲染，
+    # 因此必须"先封印、再重渲染报告"，否则永远缺这一章节。
+    gated = False
+    try:
+        from src.guardrails.policy import (redline_checks_payload, screen,
+                                           with_guardrails)
+        from src.safety.gate import GatePolicy, gate_output
+        gate = gate_output(result, schema_name="specialist_result",
+                           policy=GatePolicy(fail_mode="annotate"),
+                           items_key="defects",
+                           use_llm=bool(state.get("use_llm")))
+        result = gate.payload or result
+        with_guardrails(result)
+        rep = screen(result)
+        gr = result.setdefault("guardrails", {})
+        gr["redline_checks"] = redline_checks_payload(result)
+        gr["gate"] = {"passed": gate.passed,
+                      "blocked_by": list(gate.blocked_by),
+                      "schema_ok": gate.schema_ok,
+                      "sealed": gate.sealed}
+        gr["policy"] = {"passed": rep.get("passed"),
+                        "blocking": list(rep.get("blocking") or [])}
+        gated = True
+    except Exception as e:  # 安全层故障不得拖垮报告，但必须留痕
+        logger.warning("安全层（门4/门5）接线失败，降级为未封印输出：%s", e)
+
     # W3-A：Schema 全量校验接线。出信封前挂审计，并按 input_sufficiency.can_conclude
     # 修正 status（此前恒为 "ok"，资料不足的结果也显示一切正常）。
     from src.guardrails.schema_audit import attach_audit
-    return attach_audit(result)
+    result = attach_audit(result)
+
+    # 封印后的报告需要重渲染：独立复核结论 / 红线检查 / 契约校验都在 guardrails 里，
+    # 而报告初版在 S7 节点、封印之前就已渲染。
+    if gated:
+        try:
+            docs["report"] = render_report_markdown(result)
+            result["docs"] = docs
+        except Exception as e:
+            logger.warning("封印后重渲染报告失败：%s", e)
+    return result
 
 
 def _check_coverage(domains: Optional[List[str]] = None) -> Dict[str, Any]:

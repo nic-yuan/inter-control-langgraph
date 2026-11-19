@@ -175,6 +175,7 @@ def _run_check_task(task_id: str, case: Dict[str, Any], use_llm: bool) -> None:
         _task_set(task_id, status="running", started_at=started, step=0,
                   node="", phase="", elapsed_s=0)
         out = run_specialist_graph_stream(case, use_llm=use_llm, on_node=on_node)
+        out = _attach_safety_meta(out, case)
         s = out["summary"]
         docs = out["docs"]
         summary = {
@@ -188,6 +189,7 @@ def _run_check_task(task_id: str, case: Dict[str, Any], use_llm: bool) -> None:
         }
         summary.update(_score_summary(out))
         summary["schema_checks"] = _schema_summary(out)
+        summary["safety"] = _safety_summary(out)
         case_id = _store.save_case(case, {"summary": summary, **out}, docs)
         _task_set(task_id, status="done", step=8, phase="done",
                   elapsed_s=round(time.time() - started, 2),
@@ -620,6 +622,46 @@ def _form_use_llm(form) -> bool:
     return bool(asked and C.llm_enabled())
 
 
+def _safety_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """提取安全层结果（W4）：封印 / 复核 / 红线 / 契约，页面可见。"""
+    gr = (result or {}).get("guardrails") or {}
+    crit = gr.get("critic_review") or {}
+    gate = gr.get("gate") or {}
+    policy = gr.get("policy") or {}
+    audit = gr.get("schema_audit") or {}
+    return {
+        "sealed": bool(gr.get("statement") and (result or {}).get("audit_trail")),
+        "critic_status": crit.get("review_status") or "",
+        "critic_score": crit.get("overall_score"),
+        "critic_requires_human": bool(crit.get("requires_human_review")),
+        "gate_passed": bool(gate.get("passed", True)),
+        "gate_blocked": list(gate.get("blocked_by") or []),
+        "policy_passed": bool(policy.get("passed", True)),
+        "policy_blocking": list(policy.get("blocking") or []),
+        "schema_failed": int(audit.get("failed") or 0),
+    }
+
+
+def _input_refusal(case: Dict[str, Any]):
+    """W4：入口守卫（refusal 模块）。命中拒绝清单时返回结构化 refusal。"""
+    try:
+        from src.guardrails.apply import screen_case_inputs
+        return screen_case_inputs(case)
+    except Exception as e:  # 守卫不可用不得挡住正常检查
+        app.logger.warning("入口拒绝守卫不可用：%s", e)
+        return None
+
+
+def _attach_safety_meta(result: Dict[str, Any], case: Dict[str, Any] | None = None):
+    """W4：补 guardrails 的 policy/红线/契约披露（apply 模块）。"""
+    try:
+        from src.guardrails.apply import attach_safety_meta
+        return attach_safety_meta(result, case)
+    except Exception as e:
+        app.logger.warning("guardrails 披露不可用：%s", e)
+        return result
+
+
 def _schema_summary(result: Dict[str, Any]) -> Dict[str, Any]:
     """从结果里提取 Schema 审计摘要（W3）：页面/接口都能看到契约校验结果。"""
     audit = ((result or {}).get("guardrails") or {}).get("schema_audit") or {}
@@ -648,12 +690,17 @@ def api_check():
     form = request.form if request.form else request.get_json(force=True, silent=True) or {}
     uploaded_files, uploaded_interviews = _collect_uploads(form)
     case = _build_case(form, uploaded_files, uploaded_interviews)
+    refusal = _input_refusal(case)
+    if refusal:
+        return jsonify({"error": refusal.get("message") or "该请求不在可服务范围内",
+                        "code": "REFUSED", "refusal": refusal}), 422
     use_llm = _form_use_llm(form)
 
     if _GRAPH_AVAILABLE:
         try:
             from src.graph.specialist_workflow import run_specialist_graph
             out = run_specialist_graph(case, hitl=False, use_llm=use_llm)
+            out = _attach_safety_meta(out, case)
             s = out["summary"]
             docs = out["docs"]
             summary = {
@@ -667,6 +714,7 @@ def api_check():
             }
             summary.update(_score_summary(out))
             summary["schema_checks"] = _schema_summary(out)
+            summary["safety"] = _safety_summary(out)
             # 持久化
             case_id = _store.save_case(case, {"summary": summary, **out}, docs)
             return jsonify({"summary": summary, "docs": docs,
@@ -675,6 +723,7 @@ def api_check():
             app.logger.warning("LangGraph fail, fallback: %s", e)
 
     result = run_specialist_check(case)
+    result = _attach_safety_meta(result, case)
     _s = result["defect_summary"]
     docs = _render_docs(result)
     # 结论必须走统一入口：直接按缺陷数判等级会绕过 W7 的输入充分性闸门，
@@ -692,6 +741,7 @@ def api_check():
     }
     summary.update(_score_summary(result, docs))
     summary["schema_checks"] = _schema_summary(result)
+    summary["safety"] = _safety_summary(result)
     # 持久化
     case_id = _store.save_case(case, result, docs)
     return jsonify({"summary": summary, "docs": docs,
@@ -709,6 +759,10 @@ def api_check_start():
         return jsonify({"error": "公司名称不能为空"}), 400
     uploaded_files, uploaded_interviews = _collect_uploads(form)
     case = _build_case(form, uploaded_files, uploaded_interviews)
+    refusal = _input_refusal(case)
+    if refusal:
+        return jsonify({"error": refusal.get("message") or "该请求不在可服务范围内",
+                        "code": "REFUSED", "refusal": refusal}), 422
     use_llm = _form_use_llm(form)
     _task_cleanup()
     task_id = "chk-" + uuid.uuid4().hex[:12]
@@ -755,6 +809,10 @@ def api_check_hitl_start():
     # 与普通检查同一套采集：此前这里传空，人工确认模式会静默丢弃上传文件/访谈
     uploaded_files, uploaded_interviews = _collect_uploads(form)
     case = _build_case(form, uploaded_files, uploaded_interviews)
+    refusal = _input_refusal(case)
+    if refusal:
+        return jsonify({"error": refusal.get("message") or "该请求不在可服务范围内",
+                        "code": "REFUSED", "refusal": refusal}), 422
     use_llm = _form_use_llm(form)
     try:
         run = start_specialist_run(case, use_llm=use_llm)
@@ -796,8 +854,10 @@ def api_check_hitl_resume():
             app.logger.warning("HITL 结果持久化失败: %s", e)
         # 页面用同一个渲染器显示产出物（此前 HITL 完成路径没有 docs_html，
         # 前端只能退回原始 Markdown）
+        run["result"] = _attach_safety_meta(run["result"])
         run["result"]["docs_html"] = _docs_html(run["result"].get("docs") or {})
         run["result"].setdefault("summary", {})["schema_checks"] = _schema_summary(run["result"])
+        run["result"]["summary"]["safety"] = _safety_summary(run["result"])
         run["case_id"] = case_id
     return jsonify(run)
 
@@ -2020,7 +2080,14 @@ function _summaryHtml(s){
   let llmBadge=s.llm_used?'<span class="badge warn">本次已调用外部模型</span>':'<span class="badge ok">未调用外部模型</span>';
   let sc=s.schema_checks;
   let schemaBadge=sc?` <span class="badge ${sc.failed?"warn":"ok"}">契约校验 ${sc.passed}/${sc.checked}${sc.failed?` · ${sc.failed} 失败`:""}${sc.skipped?` · 跳过 ${sc.skipped}`:""}</span>`:"";
-  return `公司：<b>${_esc(s.company||"")}</b> ｜ 有效性：<b style="color:${effColor}">${_esc(eff)}</b> ${llmBadge}${schemaBadge}<br>`+
+  let sf=s.safety, safetyBadge="";
+  if(sf){
+    let cs=sf.critic_status?`复核 ${sf.critic_status}`+(sf.critic_score!=null?` ${sf.critic_score}/10`:""):"未复核";
+    let cls=(sf.critic_status==="rejected"||sf.critic_status==="escalate_to_human"||!sf.gate_passed||!sf.policy_passed||sf.critic_requires_human)?"warn":"ok";
+    safetyBadge=` <span class="badge ${cls}">${_esc(cs)}${sf.critic_requires_human?" · 升人工":""}</span>`;
+    if(!sf.sealed)safetyBadge+=` <span class="badge warn">未封印</span>`;
+  }
+  return `公司：<b>${_esc(s.company||"")}</b> ｜ 有效性：<b style="color:${effColor}">${_esc(eff)}</b> ${llmBadge}${schemaBadge}${safetyBadge}<br>`+
     `发现 <b>${s.findings??0}</b> 项 → 重大 <b>${s.major??0}</b>/重要 <b>${s.important??0}</b>/一般 <b>${s.general??0}</b> ｜ `+
     `整改闭环 <b>${s.verification_closed??0}/${s.verification_total??0}</b> ｜ 政策待办 <b>${s.policy_count??0}</b> ｜ 内控制度：<b>${s.ic_built?"已生成":"不适用"}</b>`+
     `<div style="margin-top:6px;font-size:12px;color:#4b5563;border-top:1px dashed #d1d5db;padding-top:6px">`+

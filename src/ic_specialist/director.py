@@ -1169,8 +1169,41 @@ def run_specialist_check(case: Dict[str, Any]) -> Dict[str, Any]:
     }
     if not case.get("has_existing_system", True):
         result["ic_system_doc"] = build_ic_system(case)
+    # W4-A 前置：安全层（门3/门4/门5）要求先有合法 specialist_result 信封，
+    # 否则 gate_output 会因"缺 output_type"判 SCHEMA 失败、policy 也报"输出类型缺失"。
+    # 引擎结果原本没有信封字段，所以必须"先补信封 → 再进安全层 → 最后重算审计"。
+    from src.guardrails.schema_audit import attach_audit
+    result = attach_audit(result)
+    # W4-A：确定性引擎出口同样过门 4（Critic）+ 门 5（封印）。
+    # 引擎没有 use_llm，但不影响 Critic 的规则复核与封印。
+    try:
+        from src.guardrails.policy import (redline_checks_payload, screen,
+                                           with_guardrails)
+        from src.safety.gate import GatePolicy, gate_output
+        gate = gate_output(result, schema_name="specialist_result",
+                           policy=GatePolicy(fail_mode="annotate"),
+                           items_key="defect_table", use_llm=False)
+        result = gate.payload or result
+        with_guardrails(result)
+        rep = screen(result)
+        gr = result.setdefault("guardrails", {})
+        gr["redline_checks"] = redline_checks_payload(result)
+        gr["gate"] = {"passed": gate.passed,
+                      "blocked_by": list(gate.blocked_by),
+                      "schema_ok": gate.schema_ok,
+                      "sealed": gate.sealed}
+        gr["policy"] = {"passed": rep.get("passed"),
+                        "blocking": list(rep.get("blocking") or [])}
+    except Exception as e:  # 安全层故障不得拖垮结论，但必须留痕
+        logger.warning("安全层（门4/门5）接线失败，降级为未封印输出：%s", e)
     # W3-A：确定性引擎出口同样要交出合法 specialist_result 信封 + Schema 审计。
     # 引擎此前完全没有信封字段（输出类型/版本/状态/摘要/文档都缺），
     # 下游无法用契约校验它，只能靠字段名硬编码读取。
-    from src.guardrails.schema_audit import attach_audit
-    return attach_audit(result)
+    result = attach_audit(result)
+    # W4-A：guardrails 三模块的契约披露（有 case 才能判最小信息集是否齐全）。
+    try:
+        from src.guardrails.apply import attach_safety_meta
+        result = attach_safety_meta(result, case)
+    except Exception as e:
+        logger.warning("guardrails 披露接入失败：%s", e)
+    return result
