@@ -111,6 +111,10 @@ class _LazyStore:
 
 _store = _LazyStore()
 
+# 进程启动时刻：/healthz 的 uptime_s 必须是"已运行秒数"，
+# 2.2.0 首版误用了 time.monotonic() 的绝对值（会显示成"已运行 5.7 天"）。
+_APP_STARTED_AT = time.time()
+
 
 def create_app():
     """WSGI 工厂（waitress / gunicorn 使用）：返回已配置的 Flask app。"""
@@ -284,7 +288,7 @@ def healthz():
         "llm_enabled": bool(C.llm_enabled()),
         "auth_enabled": _auth_enabled(),
         "langgraph": _GRAPH_AVAILABLE,
-        "uptime_s": int(time.monotonic()),
+        "uptime_s": max(0, int(time.time() - _APP_STARTED_AT)),
     })
 
 

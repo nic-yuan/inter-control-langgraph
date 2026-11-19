@@ -31,6 +31,9 @@ class TestHealthAndConfig(unittest.TestCase):
         self.assertEqual(j["version"], C.APP_VERSION)
         self.assertIn("persistence", j)
         self.assertIn("llm_enabled", j)
+        # uptime_s 必须是"已运行秒数"，不能是 monotonic 绝对值（验收发现的语义错误）
+        self.assertGreaterEqual(j["uptime_s"], 0)
+        self.assertLess(j["uptime_s"], 86400)
 
     def test_02_status_declares_safety_state(self):
         j = _client().get("/api/status").get_json()
