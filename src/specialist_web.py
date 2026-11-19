@@ -539,8 +539,8 @@ def _render_questionnaire_section() -> str:
             option_html = "".join(
                 f'<option value="{label}">{label}</option>' for label, _ in opts)
             html.append(
-                f'      <label title="{std}">{b["question"]}</label>'
-                f'<select name="q_{key}" data-plugin="{b["plugin_id"]}">'
+                f'      <label for="q_{key}" title="{std}">{b["question"]}</label>'
+                f'<select id="q_{key}" name="q_{key}" data-plugin="{b["plugin_id"]}">'
                 f'<option value="">未回答</option>'
                 f'{option_html}'
                 f'</select>'
@@ -1139,6 +1139,39 @@ def api_export_doc(case_id, doc_key):
     return jsonify({"error": "不支持的格式（md / docx）"}), 400
 
 
+@app.route("/api/export/<case_id>/excel")
+def api_export_excel(case_id):
+    """导出 Excel 台账（W7）：`?kind=defect` 缺陷台账 / `?kind=tracker` 整改跟踪表。"""
+    case = _store.get_case(case_id)
+    if not case:
+        return jsonify({"error": "案例不存在"}), 404
+    kind = (request.args.get("kind") or "defect").lower()
+    try:
+        from src.exporters.excel_ledger import (export_defect_ledger,
+                                                export_rectification_tracker)
+    except Exception as e:
+        app.logger.warning("Excel 导出模块不可用: %s", e)
+        return jsonify({"error": "Excel 导出模块不可用"}), 503
+    try:
+        if kind in ("defect", "defects", "ledger"):
+            blob = export_defect_ledger([case])
+            name = f"缺陷台账_{case_id[:8]}.xlsx"
+        elif kind in ("tracker", "remediation", "rectification"):
+            blob = export_rectification_tracker(case)
+            name = f"整改跟踪表_{case_id[:8]}.xlsx"
+        else:
+            return jsonify({"error": "不支持的 Excel 类型（defect / tracker）"}), 400
+    except Exception as e:
+        app.logger.warning("Excel 导出失败: %s", e)
+        return jsonify({"error": f"Excel 导出失败：{e}"}), 500
+    return send_file(
+        io.BytesIO(blob),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=name,
+    )
+
+
 def _build_print_html(docs, summary, company):
     """生成打印友好的 HTML 报告页面（Markdown 已渲染为真表格/标题）。"""
     from datetime import datetime
@@ -1397,7 +1430,37 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 .toc a{display:block;color:#64748b;text-decoration:none;padding:2px 0;line-height:1.4}
 .toc a:hover{color:#0c447c}
 .doc.rendered{font-size:var(--doc-font,13px)}
-@media (max-width:1180px){.wrap{flex-wrap:wrap}.left,.right{max-height:none;flex:1 1 100%}.mid{flex:1 1 100%}}
+/* ---- 2.7.0 W7：响应式 + 可访问性 ---- */
+.skip-link{position:absolute;left:-9999px;top:0;background:#0c447c;color:#fff;padding:6px 10px;z-index:9999;border-radius:0 0 8px 0}
+.skip-link:focus{left:8px}
+:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+button:focus-visible,a:focus-visible{outline:2px solid #f59e0b;outline-offset:2px}
+@media (max-width:1439px){
+  .left{flex:1 1 42%}.right{flex:1 1 55%}
+  .mid{flex:1 1 100%;order:3}
+}
+@media (max-width:1024px){
+  .wrap{flex-wrap:wrap}
+  .left,.right{flex:1 1 100%;max-height:none}
+  .mid{display:none}
+  .result-layout{flex-direction:column}
+  .result-nav{flex:none;display:flex;flex-wrap:wrap;gap:4px;border-right:0;position:static;max-height:none;padding:0}
+  .result-nav .rgroup{display:none}
+  .result-nav .ritem{width:auto;border:1px solid #e5e7eb}
+  .toc{display:none!important}
+}
+@media (max-width:767px){
+  header{flex-wrap:wrap;gap:6px}
+  header>span{font-size:12px}
+  .header-btn{padding:3px 8px;font-size:11px}
+  .wstep span{display:none}
+  .wizard-head{gap:4px}
+  .wrap{padding:8px;gap:8px}
+  .doc-toolbar button{font-size:10px;padding:3px 6px}
+  .doc.rendered{font-size:12px}
+  .col.left,.col.right{padding:8px}
+}
+
 @media print{
   header,#pendingBanner,.col.left,.col.mid,#exportBar,#resultNav,#docToolbar,#toc,#tabs,#evidencePanel,#hitlPanel,.run-bar,.wizard-nav{display:none!important}
   .wrap{display:block;padding:0}.col{border:0;padding:0;max-height:none!important;overflow:visible!important}
@@ -1408,6 +1471,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
 }
 </style></head>
 <body>
+<a class="skip-link" href="#doc">跳到检查结果</a>
 <header>
   <span>内控专项检查工作台 v__APP_VERSION__ · 专项检查（S0–S8）</span>
   <div style="display:flex;gap:8px;align-items:center">
@@ -1587,11 +1651,13 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
     <div id="exportBar" class="export-bar" style="display:none">
       <button class="word" onclick="exportWord()" id="btnWord">导出 Word 报告</button>
       <button class="print" onclick="exportPrint()">打印 / PDF</button>
+      <button type="button" class="small" onclick="exportExcel('defect')">缺陷台账 Excel</button>
+      <button type="button" class="small" onclick="exportExcel('tracker')">整改跟踪 Excel</button>
       <span id="caseIdLabel" style="font-size:10px;color:#9ca3af;align-self:center;margin-left:auto"></span>
     </div>
     <div id="summary" class="sum" style="display:none"></div>
     <div id="resultLayout" class="result-layout">
-      <nav id="resultNav" class="result-nav"></nav>
+      <nav id="resultNav" class="result-nav" aria-label="产出物导航"></nav>
       <div class="result-main">
         <div id="docToolbar" class="doc-toolbar" style="display:none">
           <span id="docTitle" class="doc-title"></span>
@@ -1605,7 +1671,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
         </div>
         <div class="doc-body-wrap">
           <div id="toc" class="toc"></div>
-          <div id="doc" class="doc">填写左侧基础信息和上传文件/访谈记录后，点击「开始专项检查」。</div>
+          <div id="doc" class="doc" aria-live="polite" role="document">填写左侧基础信息和上传文件/访谈记录后，点击「开始专项检查」。</div>
         </div>
       </div>
     </div>
@@ -1616,7 +1682,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
     </div>
   </div>
 </div>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const STEPS=[["S0","立项与范围"],["S1","了解与资料"],["S2","风险识别"],["S3","控制测试"],
@@ -2333,6 +2399,10 @@ function _fillVal(id,val){let e=document.getElementById(id);if(e&&val){e.value=v
 function exportWord(){
   if(!_currentCaseId){alert("请先运行检查");return}
   window.location.href="/api/export/"+_currentCaseId+"?format=word";
+}
+function exportExcel(kind){
+  if(!_currentCaseId){toast("请先运行检查","err");return}
+  window.location.href="/api/export/"+_currentCaseId+"/excel?kind="+encodeURIComponent(kind);
 }
 function exportPrint(){
   if(!_currentCaseId){alert("请先运行检查");return}
