@@ -2122,10 +2122,11 @@ function _table(cols,rows){
   let body=rows.map(r=>"<tr>"+cols.map(c=>`<td>${_esc(r[c[0]])}</td>`).join("")+"</tr>").join("");
   return `<table class="hitl-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
-function _hitlSelects(row, withSeverity){
+function _hitlSelects(row, withSeverity, current){
+  // W9 修复：等级下拉必须预选"引擎原等级"，否则点通过时会被动改级
   let sev = withSeverity
     ? `<select data-hitl-severity style="font-size:11px">`+
-      ["重大","重要","一般"].map(x=>`<option value="${x}">${x}</option>`).join("")+`</select>`
+      ["重大","重要","一般"].map(x=>`<option value="${x}"${current&&String(current).indexOf(x)>=0?" selected":""}>${x}</option>`).join("")+`</select>`
     : "";
   let act = `<select data-hitl-action style="font-size:11px"><option value="approve">通过</option><option value="reject">驳回</option></select>`;
   return sev + act;
@@ -2145,7 +2146,7 @@ function _renderHitl(interrupts){
     }
     if(p&&_hasKeys(p.defect_table,["id","area","severity","description"])){
       body+=`<table class="hitl-table"><thead><tr><th>#</th><th>编号</th><th>领域</th><th>等级（可改）</th><th>描述</th><th>决策</th></tr></thead><tbody>`+
-        p.defect_table.map((r,i)=>`<tr data-hitl-index="${i}"><td>${i+1}</td><td>${_esc(r.id||"")}</td><td>${_esc(r.area||"")}</td><td>${_hitlSelects(true)}</td><td>${_esc((r.description||"").slice(0,90))}</td></tr>`).join("")+
+        p.defect_table.map((r,i)=>`<tr data-hitl-index="${i}"><td>${i+1}</td><td>${_esc(r.id||"")}</td><td>${_esc(r.area||"")}</td><td>${_hitlSelects(true, r.severity)}</td><td>${_esc((r.description||"").slice(0,90))}</td></tr>`).join("")+
         `</tbody></table>`;
     }
     if(p&&_hasKeys(p.measures,["id","measure","responsible","deadline"])){

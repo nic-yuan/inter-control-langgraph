@@ -32,8 +32,9 @@ from typing import Dict, Optional
 # 2.1.0 = W1 安全止血；2.2.0 = W2 数据治理 + 部署形态 + 填写向导；
 # 2.3.0 = W3 Schema 全量校验 + 结果区重构；2.4.0 = W4 安全层接线（门4/门5）；
 # 2.5.0 = W5 HITL 逐项决策 + 拆题；2.6.0 = W6 四能力入口 + 草稿 + 签署页；
-# 2.7.0 = W7 响应式/可访问性 + 交付包 core/full + Excel 台账
-APP_VERSION = "2.7.0"
+# 2.7.0 = W7 响应式/可访问性 + 交付包 core/full + Excel 台账；
+# 2.8.0 = W8 便携安装包 + 交付文档四件套；2.9.0 = W9 许可/CI/最终验收（交付版）
+APP_VERSION = "2.9.0"
 
 logger = logging.getLogger(__name__)
 

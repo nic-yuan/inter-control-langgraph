@@ -1,0 +1,64 @@
+# 内控专项检查 Agent · CI 流水线
+# 目标：在两档 Python 上验证"装上依赖就能跑通"——字节编译、全量测试、e2e、G0 自检。
+# 约束：不跑 Docker、不联网、不调用外部模型（LLM_ENABLED=0），不使用任何仓库 Secret。
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONPATH: "."
+      # CI 环境显式关闭所有外部依赖：不调用模型、不写审计文件、不落文件日志。
+      LLM_ENABLED: "0"
+      LLM_AUDIT_LOG: "0"
+      PERSISTENCE_BACKEND: "sqlite"
+      WSGI_SERVER: "flask"
+      LOG_TO_FILE: "0"
+      TZ: "Asia/Shanghai"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Byte-compile check
+        run: python -m compileall -q src scripts
+
+      - name: Run test suite
+        run: python -m pytest tests -q
+
+      - name: End-to-end checks (offline)
+        run: python scripts/e2e_check.py
+
+      - name: G0 self-check
+        run: python scripts/g0_check.py
