@@ -26,7 +26,10 @@ class TestDashboard(unittest.TestCase):
     def test_01_两个分数方向相反且落在0到100(self):
         r = _run(segregation_of_duties="否", vat_registration="未注册",
                  ip_screening="否", data_security_control="否",
-                 refund_second_check="否", it_access_review="无")
+                 refund_second_check="否", it_access_review="无",
+                 # W5-B 拆题后 core_controls 的检查点分母变大（12 题拆为 18 个原子题），
+                 # 原 6 项作答覆盖率 33% 低于看板 40% 出分门槛；补答 2 项以覆盖同一不变式。
+                 platform_sla_monitor="否", fraud_whistleblower="无")
         d = r.get("dashboard") or {}
         hs, rs = d.get("health_score"), d.get("risk_score")
         self.assertIsNotNone(hs)
@@ -88,7 +91,11 @@ class TestDashboard(unittest.TestCase):
                                        "questionnaire": {"segregation_of_duties": "否"}})
         df, ds = build_dashboard(full), build_dashboard(scoped)
         scoped_n = ds["scope_checkpoints"]
-        self.assertEqual(scoped_n, 12, "core_controls 域应含 12 个检查点")
+        # W5-B 拆题后 core_controls 的检查点数以插件注册表为准（原硬编码 12 已随
+        # 原子子题增加；此处只验"专项范围小于全量"，不锁死具体题数）。
+        self.assertEqual(
+            scoped_n, len(_plugins.known_question_keys(["core_controls"])),
+            "core_controls 域的检查点数应与该域已知问卷键数一致")
         self.assertGreater(df["scope_checkpoints"], scoped_n,
                            "全量检查的检查点数应多于单域专项")
 

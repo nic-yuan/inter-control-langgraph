@@ -29,7 +29,7 @@ HITL：在 S2/S3 控制发现确认、S4 缺陷分级确认、S5 整改方案确
 import json
 import os
 import uuid
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 from langgraph.graph import StateGraph, END
 from langgraph.types import interrupt
@@ -157,6 +157,8 @@ def _case_to_state(case: Dict[str, Any], hitl: bool, use_llm: bool = False) -> D
         "applicable_standards": case.get("applicable_standards"),
         "scope_areas": case.get("scope_areas"),
         "hitl": hitl,
+        # 逐项决策历史：跨断点累积（S2/S3 → S4 → S5），最终进 guardrails.hitl_decisions
+        "hitl_decisions": [],
         # 第一层基础信息
         "employee_count": case.get("employee_count", ""),
         "annual_revenue": case.get("annual_revenue", ""),
@@ -172,6 +174,222 @@ def _case_to_state(case: Dict[str, Any], hitl: bool, use_llm: bool = False) -> D
 def _summarize(defects: List[Dict[str, Any]]) -> Dict[str, int]:
     from src.knowledge.defect_grading import summarize_defects
     return summarize_defects(defects)
+
+
+# ----------------------------------------------------------------------------
+# HITL 逐项决策（W5-A）
+#
+# 三处 interrupt 此前返回的值被丢弃：前端只能"整体通过 + 一句话意见"，
+# 人工改的结论不会影响引擎产出。这里把 resume 决策规范化后真正应用：
+#   - 兼容旧格式："approved" / "rejected" / {"action":"approved","comment":...}
+#   - 新格式：{"action":"items","comment":"...","items":[
+#                {"index":0,"action":"approve|reject","severity":"重大|重要|一般"}]}
+#     index 从 0 起，也接受 id（缺陷 D-01 / 措施 M01 / 发现的 key）匹配。
+#   - 解析异常不抛错：按"整体通过 + parse_error"处理，检查继续。
+# ----------------------------------------------------------------------------
+_HITL_APPROVE = ("approved", "approve", "ok", "yes", "y", "通过", "同意", "1")
+_HITL_REJECT = ("rejected", "reject", "no", "n", "驳回", "拒绝", "0")
+# 对外/对内等级别名 → 引擎内部值（grade_findings 产出「重大缺陷/重要缺陷/一般缺陷」）
+_HITL_SEVERITY_MAP = {
+    "重大": "重大缺陷", "重大缺陷": "重大缺陷",
+    "重要": "重要缺陷", "重要缺陷": "重要缺陷",
+    "一般": "一般缺陷", "一般缺陷": "一般缺陷",
+    "待定": "待定", "边界": "待定",
+}
+# 候选条目上可用于 id 匹配的字段名
+_HITL_ID_FIELDS = ("id", "key", "finding_id", "defect_id", "measure_id")
+
+
+def _hitl_map_severity(value: Any) -> str:
+    """把人工填的等级映射成引擎内部值；无法识别返回空串（不猜）。"""
+    text = str(value or "").strip()
+    return _HITL_SEVERITY_MAP.get(text, "")
+
+
+def _hitl_match_id(value: Any, candidates: List[Any]) -> Optional[int]:
+    """按 id 在候选列表里找下标（支持 id/key 等字段）。"""
+    target = str(value).strip()
+    if not target:
+        return None
+    for index, candidate in enumerate(candidates):
+        if not isinstance(candidate, dict):
+            continue
+        for field in _HITL_ID_FIELDS:
+            if candidate.get(field) is not None and str(candidate.get(field)).strip() == target:
+                return index
+    return None
+
+
+def _hitl_parse(decision: Any,
+                candidates: List[Any]) -> Tuple[str, List[Dict[str, Any]], str, str]:
+    """把 resume 决策规范化为 (action, items, comment, parse_error)。
+
+    action: "approved" | "rejected" | "items"
+    items:  [{index, action: approve|reject, id?, severity?}]（已解析出下标）
+    parse_error: 非空表示有无法解析的部分（此时按整体通过处理，不中断检查）
+    """
+    try:
+        if decision is None:
+            return "approved", [], "", ""
+        if isinstance(decision, str):
+            token = decision.strip().lower()
+            if token in _HITL_APPROVE:
+                return "approved", [], "", ""
+            if token in _HITL_REJECT:
+                return "rejected", [], "", ""
+            return ("approved", [], "",
+                    f"无法识别的字符串决策 {decision!r}，按整体通过处理")
+        if not isinstance(decision, dict):
+            return ("approved", [], "",
+                    f"无法识别的决策类型 {type(decision).__name__}，按整体通过处理")
+
+        comment = str(decision.get("comment") or decision.get("note") or "")
+        raw_action = str(decision.get("action") or "").strip().lower()
+        raw_items = decision.get("items")
+
+        if raw_items is None:
+            if raw_action in _HITL_REJECT:
+                return "rejected", [], comment, ""
+            if raw_action in _HITL_APPROVE:
+                return "approved", [], comment, ""
+            return ("approved", [], comment,
+                    f"决策缺少 items 且 action={raw_action!r} 无法识别，按整体通过处理")
+        if not isinstance(raw_items, (list, tuple)):
+            return ("approved", [], comment,
+                    f"items 不是数组（{type(raw_items).__name__}），按整体通过处理")
+
+        items: List[Dict[str, Any]] = []
+        errors: List[str] = []
+        for pos, entry in enumerate(raw_items):
+            if not isinstance(entry, dict):
+                errors.append(f"items[{pos}] 不是对象，已忽略")
+                continue
+            index: Optional[int] = None
+            raw_index = entry.get("index")
+            if isinstance(raw_index, bool):
+                raw_index = None
+            if isinstance(raw_index, int):
+                index = raw_index
+            elif isinstance(raw_index, str) and raw_index.strip().lstrip("-").isdigit():
+                index = int(raw_index.strip())
+            item_id = next((entry.get(f) for f in _HITL_ID_FIELDS
+                            if entry.get(f) is not None), None)
+            if index is None and item_id is not None:
+                index = _hitl_match_id(item_id, candidates)
+            if index is None or not (0 <= index < len(candidates)):
+                errors.append(f"items[{pos}] 无法匹配条目（index={raw_index!r}, id={item_id!r}），已忽略")
+                continue
+
+            raw_item_action = str(entry.get("action") or "approve").strip().lower()
+            if raw_item_action in _HITL_REJECT:
+                item_action = "reject"
+            elif raw_item_action in _HITL_APPROVE:
+                item_action = "approve"
+            else:
+                item_action = "approve"
+                errors.append(f"items[{pos}] action={raw_item_action!r} 非法，按通过处理")
+
+            item: Dict[str, Any] = {"index": index, "action": item_action}
+            if item_id is not None:
+                item["id"] = str(item_id)
+            severity = entry.get("severity")
+            if severity is not None:
+                mapped = _hitl_map_severity(severity)
+                if mapped:
+                    item["severity"] = mapped
+                else:
+                    errors.append(f"items[{pos}] severity={severity!r} 非法，忽略改级")
+            items.append(item)
+
+        # 只有真正解析出至少一个可执行条目时才是"逐项"决策；
+        # 空/全部解析失败 → 按整体通过处理（parse_error 已记录，不伪造驳回）。
+        action = "items" if items else "approved"
+        return action, items, comment, "; ".join(errors)
+    except Exception as e:  # 决策解析异常绝不能把检查搞挂
+        return "approved", [], "", f"决策解析异常：{type(e).__name__}: {e}"
+
+
+def _hitl_record(stage: str, action: str, items: List[Dict[str, Any]],
+                 comment: str, parse_error: str,
+                 removed: int = 0, changed: int = 0) -> Dict[str, Any]:
+    """单阶段决策记录（最终会进 guardrails.hitl_decisions，供归档/追溯）。"""
+    record: Dict[str, Any] = {
+        "stage": stage,
+        "action": action or "approved",
+        "items": items,
+        "comment": comment,
+        "decided_at": _now_iso(),
+        "removed": int(removed),
+        "changed": int(changed),
+    }
+    if parse_error:
+        record["parse_error"] = parse_error
+    return record
+
+
+def _append_hitl_decision(state: ComplianceCheckState,
+                          record: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """把本阶段决策追加到历史记录（跨断点累积）。"""
+    history = [dict(x) for x in (state.get("hitl_decisions") or []) if isinstance(x, dict)]
+    history.append(record)
+    return history
+
+
+def _hitl_apply_rejections(candidates: List[Any], decision: Any,
+                           stage: str) -> Tuple[List[Any], Dict[str, Any]]:
+    """S2/S3 与 S5 共用：只支持通过/驳回（无等级覆盖）。返回 (保留项, 决策记录)。"""
+    action, items, comment, parse_error = _hitl_parse(decision, candidates)
+    rejected = set(range(len(candidates))) if action == "rejected" else set()
+    enriched: List[Dict[str, Any]] = []
+    for item in items:
+        index = item["index"]
+        if item["action"] == "reject":
+            rejected.add(index)
+        merged = dict(item)
+        candidate = candidates[index]
+        if isinstance(candidate, dict) and not merged.get("id"):
+            for field in _HITL_ID_FIELDS:
+                if candidate.get(field):
+                    merged["id"] = str(candidate[field])
+                    break
+        enriched.append(merged)
+    kept = [c for i, c in enumerate(candidates) if i not in rejected]
+    record = _hitl_record(stage, action, enriched, comment, parse_error,
+                          removed=len(rejected))
+    return kept, record
+
+
+def _hitl_apply_defects(defects: List[Dict[str, Any]],
+                        decision: Any) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """S4：驳回缺陷 + 覆盖等级（不改证据/依据字段），并用 summarize_defects 重算 summary。"""
+    action, items, comment, parse_error = _hitl_parse(decision, defects)
+    rejected = set(range(len(defects))) if action == "rejected" else set()
+    severity_changes: Dict[int, str] = {}
+    enriched: List[Dict[str, Any]] = []
+    for item in items:
+        index = item["index"]
+        merged = dict(item)
+        candidate = defects[index]
+        if isinstance(candidate, dict) and not merged.get("id") and candidate.get("id"):
+            merged["id"] = str(candidate["id"])
+        if item["action"] == "reject":
+            rejected.add(index)
+        elif "severity" in item and isinstance(candidate, dict):
+            if item["severity"] != candidate.get("severity"):
+                severity_changes[index] = item["severity"]
+        enriched.append(merged)
+
+    kept: List[Dict[str, Any]] = []
+    for index, defect in enumerate(defects):
+        if index in rejected:
+            continue
+        if index in severity_changes and isinstance(defect, dict):
+            defect = dict(defect)          # 不改原对象；只改等级字段
+            defect["severity"] = severity_changes[index]
+        kept.append(defect)
+    record = _hitl_record("S4", action, enriched, comment, parse_error,
+                          removed=len(rejected), changed=len(severity_changes))
+    return kept, record
 
 
 # ----------------------------------------------------------------------------
@@ -350,24 +568,32 @@ def specialist_assess(state: ComplianceCheckState) -> Dict[str, Any]:
     logger.info("S2/S3 合并完成：确定性 %d + LLM %d → 合并后 %d 项",
                 len(det_findings), len(llm_findings), len(all_findings))
 
+    hitl_record: Optional[Dict[str, Any]] = None
     if state.get("hitl"):
-        interrupt({
+        decision = interrupt({
             "decision_point": "S2/S3 控制发现确认",
             "findings": all_findings,
-            "note": "请确认上述控制发现（含 LLM 分析结果）是否准确，可附修改意见后继续。",
+            "note": "请确认上述控制发现（含 LLM 分析结果）是否准确，可逐项通过/驳回后继续。",
         })
+        all_findings, hitl_record = _hitl_apply_rejections(
+            all_findings, decision, "S2/S3")
+        logger.info("S2/S3 人工确认：驳回 %d 项，保留 %d 项",
+                    hitl_record.get("removed", 0), len(all_findings))
     # 构建风险控制矩阵 (RCM)
     rcm = build_rcm(all_findings, case)
     # 构建穿行测试底稿 + 抽样测试记录
     walkthrough = build_walkthrough(all_findings, case)
     sampling = build_sampling(all_findings, case)
     logger.info("S3 工作底稿构建完成：RCM %d 行 / 穿行 %d 项 / 抽样 %d 项", len(rcm), len(walkthrough), len(sampling))
-    return {
+    result = {
         "findings": all_findings, "findings_count": len(all_findings),
         "rcm": rcm, "walkthrough": walkthrough, "sampling": sampling,
         "evidence_skipped": state.get("evidence_skipped"),
         "questionnaire_coverage": _questionnaire_coverage(state),
     }
+    if hitl_record is not None:
+        result["hitl_decisions"] = _append_hitl_decision(state, hitl_record)
+    return result
 
 
 def specialist_grade(state: ComplianceCheckState) -> Dict[str, Any]:
@@ -375,19 +601,30 @@ def specialist_grade(state: ComplianceCheckState) -> Dict[str, Any]:
     findings = state.get("findings") or []
     defects = grade_findings(findings)
     summary = _summarize(defects)
+    hitl_record: Optional[Dict[str, Any]] = None
     if state.get("hitl"):
-        interrupt({
+        decision = interrupt({
             "decision_point": "S4 缺陷分级确认",
             "defect_table": defects,
             "summary": summary,
-            "note": "请确认缺陷等级（重大/重要/一般）与依据是否准确，可调整后继续。",
+            "note": "请确认缺陷等级（重大/重要/一般）与依据是否准确：可逐项通过/驳回，也可改等级后继续。",
         })
+        defects, hitl_record = _hitl_apply_defects(defects, decision)
+        # 等级可能被人工覆盖/条目被驳回：用同一 summarize_defects 重算，不得各算一套
+        summary = _summarize(defects)
+        logger.info("S4 人工确认：驳回 %d 项、改级 %d 项，重算后 重大 %d / 重要 %d / 一般 %d",
+                    hitl_record.get("removed", 0), hitl_record.get("changed", 0),
+                    summary.get("重大缺陷", 0), summary.get("重要缺陷", 0),
+                    summary.get("一般缺陷", 0))
     logger.info("S4 缺陷认定完成：重大 %d / 重要 %d / 一般 %d",
                 summary.get("重大缺陷", 0), summary.get("重要缺陷", 0), summary.get("一般缺陷", 0))
     # S3 底稿建在 S4 之前，当时还没有缺陷编号；此处回填，
     # 否则底稿里的"缺陷关联"列填的是风险编号 R-xx，读者以为是缺陷号，对不上台账。
     rcm = _link_defect_refs(state.get("rcm"), defects)
-    return {"defect_table": defects, "defect_summary": summary, "rcm": rcm}
+    result = {"defect_table": defects, "defect_summary": summary, "rcm": rcm}
+    if hitl_record is not None:
+        result["hitl_decisions"] = _append_hitl_decision(state, hitl_record)
+    return result
 
 
 def _link_defect_refs(rcm: Any, defects: List[Dict[str, Any]]) -> Any:
@@ -412,14 +649,21 @@ def specialist_remediate(state: ComplianceCheckState) -> Dict[str, Any]:
     case = _state_to_case(state)
     defects = state.get("defect_table") or []
     measures = build_remediation(defects, case)
+    hitl_record: Optional[Dict[str, Any]] = None
     if state.get("hitl"):
-        interrupt({
+        decision = interrupt({
             "decision_point": "S5 整改方案确认",
             "measures": measures,
-            "note": "请确认整改责任、时限与控制目标是否可行，可调整后继续。",
+            "note": "请确认整改责任、时限与控制目标是否可行：可逐项通过/驳回后继续。",
         })
+        measures, hitl_record = _hitl_apply_rejections(measures, decision, "S5")
+        logger.info("S5 人工确认：驳回 %d 条，保留 %d 条",
+                    hitl_record.get("removed", 0), len(measures))
     logger.info("S5 整改建议完成，生成整改项 %d 条", len(measures))
-    return {"remediation_measures": measures}
+    result = {"remediation_measures": measures}
+    if hitl_record is not None:
+        result["hitl_decisions"] = _append_hitl_decision(state, hitl_record)
+    return result
 
 
 def specialist_verify(state: ComplianceCheckState) -> Dict[str, Any]:
@@ -960,6 +1204,16 @@ def _assemble(state: Dict[str, Any]) -> Dict[str, Any]:
         gated = True
     except Exception as e:  # 安全层故障不得拖垮报告，但必须留痕
         logger.warning("安全层（门4/门5）接线失败，降级为未封印输出：%s", e)
+
+    # W5-A：HITL 逐项决策必须可归档/可追溯。specialist_result 顶层
+    # additionalProperties:false 不允许任意字段，guardrails 是允许的 object，
+    # 因此决策记录放 guardrails.hitl_decisions（与 schema_audit / gate 同处）。
+    hitl_decisions = [d for d in (state.get("hitl_decisions") or []) if isinstance(d, dict)]
+    if hitl_decisions:
+        guardrails = result.get("guardrails")
+        guardrails = dict(guardrails) if isinstance(guardrails, dict) else {}
+        guardrails["hitl_decisions"] = hitl_decisions
+        result["guardrails"] = guardrails
 
     # W3-A：Schema 全量校验接线。出信封前挂审计，并按 input_sufficiency.can_conclude
     # 修正 status（此前恒为 "ok"，资料不足的结果也显示一切正常）。

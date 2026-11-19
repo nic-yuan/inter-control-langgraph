@@ -158,6 +158,9 @@ class ComplianceCheckState(TypedDict):
     applicable_standards: Optional[List[str]]
     scope_areas: Optional[List[str]]
     hitl: bool
+    # W5-A：HITL 逐项决策记录（stage / items / comment / decided_at），
+    # 供 _assemble 归档到 guardrails.hitl_decisions（specialist_result 顶层不允许任意字段）
+    hitl_decisions: Optional[List[Dict[str, Any]]]
     use_llm: bool                            # LLM 总开关：False = 全链路零 LLM 调用（确定性可复现）
     evidence_skipped: Optional[List[str]]    # 证据链跳过记录（说明哪些材料未做 LLM 分析、为什么）
     scope: Optional[Dict[str, Any]]          # S0/S1 立项与范围

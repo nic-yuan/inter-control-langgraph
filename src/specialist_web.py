@@ -2050,6 +2050,14 @@ function _table(cols,rows){
   let body=rows.map(r=>"<tr>"+cols.map(c=>`<td>${_esc(r[c[0]])}</td>`).join("")+"</tr>").join("");
   return `<table class="hitl-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
+function _hitlSelects(row, withSeverity){
+  let sev = withSeverity
+    ? `<select data-hitl-severity style="font-size:11px">`+
+      ["重大","重要","一般"].map(x=>`<option value="${x}">${x}</option>`).join("")+`</select>`
+    : "";
+  let act = `<select data-hitl-action style="font-size:11px"><option value="approve">通过</option><option value="reject">驳回</option></select>`;
+  return sev + act;
+}
 function _renderHitl(interrupts){
   let box=document.getElementById("hitlPanel"),c=document.getElementById("hitlContent");
   box.style.display="block";
@@ -2058,13 +2066,21 @@ function _renderHitl(interrupts){
     let d=p&&p.decision_point?p.decision_point:"决策点";
     let note=p&&p.note?`<div style="color:#92400e;margin-top:4px">${_esc(p.note)}</div>`:"";
     let body="";
-    // S5 整改方案：此前只认 findings/defect_table，导致第三个决策点面板全空
-    if(p&&_hasKeys(p.findings,["id","risk_id","area","description"]))
-      body+=_table([["id","编号"],["risk_id","编号"],["area","领域"],["description","控制发现"]],p.findings);
-    if(p&&_hasKeys(p.defect_table,["id","area","severity","description"]))
-      body+=_table([["id","编号"],["area","领域"],["severity","等级"],["defect_type","类型"],["description","缺陷描述"]],p.defect_table);
-    if(p&&_hasKeys(p.measures,["id","measure","responsible","deadline"]))
-      body+=_table([["id","编号"],["measure","整改措施"],["responsible","责任"],["deadline","时限"]],p.measures);
+    if(p&&_hasKeys(p.findings,["id","risk_id","area","description"])){
+      body+=`<table class="hitl-table"><thead><tr><th>#</th><th>编号</th><th>领域</th><th>控制发现</th><th>决策</th></tr></thead><tbody>`+
+        p.findings.map((r,i)=>`<tr data-hitl-index="${i}"><td>${i+1}</td><td>${_esc(r.risk_id||r.id||"")}</td><td>${_esc(r.area||"")}</td><td>${_esc((r.description||"").slice(0,90))}</td><td>${_hitlSelects()}</td></tr>`).join("")+
+        `</tbody></table>`;
+    }
+    if(p&&_hasKeys(p.defect_table,["id","area","severity","description"])){
+      body+=`<table class="hitl-table"><thead><tr><th>#</th><th>编号</th><th>领域</th><th>等级（可改）</th><th>描述</th><th>决策</th></tr></thead><tbody>`+
+        p.defect_table.map((r,i)=>`<tr data-hitl-index="${i}"><td>${i+1}</td><td>${_esc(r.id||"")}</td><td>${_esc(r.area||"")}</td><td>${_hitlSelects(true)}</td><td>${_esc((r.description||"").slice(0,90))}</td></tr>`).join("")+
+        `</tbody></table>`;
+    }
+    if(p&&_hasKeys(p.measures,["id","measure","responsible","deadline"])){
+      body+=`<table class="hitl-table"><thead><tr><th>#</th><th>编号</th><th>整改措施</th><th>责任</th><th>时限</th><th>决策</th></tr></thead><tbody>`+
+        p.measures.map((r,i)=>`<tr data-hitl-index="${i}"><td>${i+1}</td><td>${_esc(r.id||"")}</td><td>${_esc((r.measure||"").slice(0,90))}</td><td>${_esc(r.responsible||"")}</td><td>${_esc(r.deadline||"")}</td><td>${_hitlSelects()}</td></tr>`).join("")+
+        `</tbody></table>`;
+    }
     if(p&&p.summary){
       let s=p.summary;
       body+=`<div class="hint" style="margin:4px 0">统计：重大 ${s["重大缺陷"]??0} ｜ 重要 ${s["重要缺陷"]??0} ｜ 一般 ${s["一般缺陷"]??0}</div>`;
@@ -2073,7 +2089,18 @@ function _renderHitl(interrupts){
     return `<div style="margin-bottom:12px"><b>${_esc(d)}</b>${note}${body}</div>`;
   }).join("")||"（无内容）";
 }
-
+function _collectHitlItems(){
+  let items=[];
+  document.querySelectorAll("#hitlContent tr[data-hitl-index]").forEach(tr=>{
+    let idx=Number(tr.getAttribute("data-hitl-index"));
+    let act=(tr.querySelector("[data-hitl-action]")||{}).value||"approve";
+    let sevEl=tr.querySelector("[data-hitl-severity]");
+    let it={index:idx, action:act};
+    if(sevEl&&sevEl.value&&act==="approve")it.severity=sevEl.value;
+    items.push(it);
+  });
+  return items;
+}
 function _summaryHtml(s){
   let eff=s.effectiveness||"未评级";
   let effColor=eff==="有效"?"#0f6e56":eff==="一般"?"#92400e":"#dc2626";
@@ -2134,7 +2161,10 @@ async function runCheckHitl(){
 async function confirmHitl(){
   if(!_hitlThread)return;
   let comment=document.getElementById("hitlComment").value.trim();
-  let decision=comment?{action:"approved",comment:comment}:{action:"approved"};
+  let items=_collectHitlItems();
+  let decision=items.length
+    ? {action:"items", comment:comment, items:items}
+    : (comment?{action:"approved",comment:comment}:{action:"approved"});
   document.getElementById("doc").textContent="提交决策，继续推进…";
   try{
     let r=await fetch("/api/check/hitl/resume",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -2205,7 +2235,11 @@ async function runCheck(){
     document.getElementById("llmStatus").textContent="分析完成";
     toast("检查完成","ok");
   }catch(e){
-    document.getElementById("doc").textContent="检查失败："+e.message+"（可修改后重试）";
+    let el=document.getElementById("doc");
+    el.classList.remove("rendered");
+    el.innerHTML='<div style="color:#b91c1c">检查失败：'+_esc(e.message)+'</div>'+
+      '<div style="margin-top:8px"><button type="button" class="small" onclick="runCheck()">重试</button>'+
+      '<span class="hint" style="margin-left:8px">可修改左侧内容后重试；案例不会写入。</span></div>';
     document.getElementById("llmStatus").textContent="失败";
     _setLive("❌ "+e.message);
     toast("检查失败："+e.message,"err");

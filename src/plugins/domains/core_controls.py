@@ -5,6 +5,15 @@
 只是把"代码里的 if"变成"数据里的 Rule"，从而让新增检查域不再需要改基座。
 
 本域为通用控制：不依赖行业画像，任何被检查单位都适用。
+
+W5-B 复合题拆分（2026-11）
+------------------------
+把题干含并列连词（并/且/、/或/以及/；）的 3 道复合题拆成 6 道原子子题：
+- ``segregation_of_duties``（采购与付款、收款与记账）→ 采购付款分离 / 收款记账分离；
+- ``vat_registration``（税务注册并申报）→ VAT 注册 / 按期申报；
+- ``data_security_control``（出境评估并对用户数据最小权限）→ 数据出境评估 / 最小权限。
+旧 Rule 全部保留（老 case 用旧 key 仍可求值，见 ``src.plugins.KEY_ALIASES``）；
+题干括号内只是迹象举例的题（如管理层凌驾）不拆分，避免把举例误当多控制点。
 """
 
 from ..spec import Plugin, Rule
@@ -66,11 +75,90 @@ def _r(**kw) -> Rule:
     return Rule(**kw)
 
 
+def _atomic(parent: Rule, key: str, question: str, description: str) -> Rule:
+    """从复合题父规则派生原子子题（继承归类/依据/整改/信号；trigger 不继承）。"""
+    return Rule(
+        key=key,
+        area=parent.area,
+        question=question,
+        description=description,
+        coso_element=parent.coso_element,
+        signals=dict(parent.signals),
+        trigger=(),
+        positive=parent.positive,
+        loss_hint=parent.loss_hint,
+        basis_hint=parent.basis_hint,
+        remediation=parent.remediation,
+        frequency=parent.frequency,
+        responsible=parent.responsible,
+        standard_ref=parent.standard_ref,
+    )
+
+
+# —— 旧 Rule（保留：老 case 的旧 key 仍可求值，rule_index/domain_of_key 仍可解析）——
+_R_SEGREGATION = _r(
+    key="segregation_of_duties", area="资金管理",
+    question="采购与付款、收款与记账等不相容职务是否已分离？",
+    description="关键不相容职务未分离（采购与付款、收款与记账同一人）",
+    signals={"absence_of_control": True, "is_key_control": True},
+    trigger=("否", "无", "没有", "未分离", "未"),
+    loss_hint=200, basis_hint="应用指引第6号——资金活动",
+    remediation=_P_FUND, frequency="每笔交易", responsible="财务部",
+    standard_ref="应用指引第6号——资金活动",
+)
+_R_VAT = _r(
+    key="vat_registration", area="税务合规",
+    question="是否已按目的国要求完成 VAT 等税务注册并按期申报？",
+    description="未注册目的国 VAT，跨境销售存在税务合规缺口与补税罚款风险",
+    signals={"absence_of_control": True, "major_violation": True},
+    trigger=("未", "无", "没", "没有"),
+    loss_hint=300, basis_hint="跨境税务(VAT/关税)",
+    remediation=_P_TAX, frequency="月度", responsible="财务部/税务",
+    standard_ref="跨境税务（VAT/关税）相关法规",
+)
+_R_DATA_SECURITY = _r(
+    key="data_security_control", area="信息安全",
+    question="是否完成数据出境合规评估并对用户数据实施最小权限管控？",
+    description="跨境用户数据无出境合规与权限管控",
+    coso_element="信息与沟通",
+    signals={"absence_of_control": True, "is_key_control": True},
+    trigger=("否", "无", "没有"),
+    loss_hint=100, basis_hint=IT18,
+    remediation=_P_INFOSEC, frequency="持续", responsible="IT/信息安全",
+    standard_ref=IT18,
+)
+
+# —— W5 新增原子子题（一题一个控制点；题干不含并列连词）——
+_ATOMIC_RULES = (
+    # segregation_of_duties → 采购付款分离 + 收款记账分离
+    _atomic(_R_SEGREGATION, "segregation_of_duties_purchase_payment",
+            "付款审批是否由独立于采购经办的人员执行？",
+            "采购经办人可自行审批付款，采购与付款职务未分离"),
+    _atomic(_R_SEGREGATION, "segregation_of_duties_collection_bookkeeping",
+            "收入记账是否由独立于收款经办的人员执行？",
+            "收款经办人同时负责记账，收款与记账职务未分离"),
+    # vat_registration → 税务注册 + 按期申报
+    _atomic(_R_VAT, "vat_registration_registration",
+            "是否已按目的国要求完成 VAT 税务注册？",
+            "未完成目的国 VAT 税务注册，存在补税与罚款风险"),
+    _atomic(_R_VAT, "vat_registration_filing",
+            "是否按期完成 VAT 纳税申报？",
+            "VAT 未按期申报，存在滞纳金与税务处罚风险"),
+    # data_security_control → 出境评估 + 最小权限
+    _atomic(_R_DATA_SECURITY, "data_security_control_assessment",
+            "是否完成数据出境合规评估？",
+            "未完成数据出境合规评估，跨境传输用户数据存在合规风险"),
+    _atomic(_R_DATA_SECURITY, "data_security_control_least_privilege",
+            "用户数据是否实施最小权限管控？",
+            "用户数据未实施最小权限管控，存在越权访问与泄露风险"),
+)
+
 PLUGIN = Plugin(
     id="core_controls",
     name="通用控制（采购准入/资金/税务/销售/平台/知产/ITGC/反舞弊）",
-    version="1.1.0",
-    description="与行业无关的通用内控检查项，由基座原有硬编码规则迁移而来。",
+    version="1.2.0",
+    description="与行业无关的通用内控检查项，由基座原有硬编码规则迁移而来；"
+                "W5 起复合题拆为原子子题。",
     scope_keywords=(),
     rules=(
         _r(
@@ -84,26 +172,8 @@ PLUGIN = Plugin(
             remediation=_P_SUPPLIER, frequency="每次准入", responsible="采购部",
             standard_ref="应用指引第7号——采购业务",
         ),
-        _r(
-            key="segregation_of_duties", area="资金管理",
-            question="采购与付款、收款与记账等不相容职务是否已分离？",
-            description="关键不相容职务未分离（采购与付款、收款与记账同一人）",
-            signals={"absence_of_control": True, "is_key_control": True},
-            trigger=("否", "无", "没有", "未分离", "未"),
-            loss_hint=200, basis_hint="应用指引第6号——资金活动",
-            remediation=_P_FUND, frequency="每笔交易", responsible="财务部",
-            standard_ref="应用指引第6号——资金活动",
-        ),
-        _r(
-            key="vat_registration", area="税务合规",
-            question="是否已按目的国要求完成 VAT 等税务注册并按期申报？",
-            description="未注册目的国 VAT，跨境销售存在税务合规缺口与补税罚款风险",
-            signals={"absence_of_control": True, "major_violation": True},
-            trigger=("未", "无", "没", "没有"),
-            loss_hint=300, basis_hint="跨境税务(VAT/关税)",
-            remediation=_P_TAX, frequency="月度", responsible="财务部/税务",
-            standard_ref="跨境税务（VAT/关税）相关法规",
-        ),
+        _R_SEGREGATION,
+        _R_VAT,
         _r(
             key="refund_second_check", area="销售管理",
             question="退货退款是否经过独立于客服的二次复核？",
@@ -148,17 +218,7 @@ PLUGIN = Plugin(
             remediation=_P_IP, frequency="每次上架", responsible="合规/运营",
             standard_ref="应用指引第16号——合同管理",
         ),
-        _r(
-            key="data_security_control", area="信息安全",
-            question="是否完成数据出境合规评估并对用户数据实施最小权限管控？",
-            description="跨境用户数据无出境合规与权限管控",
-            coso_element="信息与沟通",
-            signals={"absence_of_control": True, "is_key_control": True},
-            trigger=("否", "无", "没有"),
-            loss_hint=100, basis_hint=IT18,
-            remediation=_P_INFOSEC, frequency="持续", responsible="IT/信息安全",
-            standard_ref=IT18,
-        ),
+        _R_DATA_SECURITY,
         _r(
             key="it_access_review", area="IT访问控制",
             question="是否至少每季度执行一次用户权限复核（UAR）？",
@@ -202,5 +262,6 @@ PLUGIN = Plugin(
             remediation=_P_FRAUD, frequency="持续+年度评估", responsible="合规/内审/审计委员会",
             standard_ref="企业内部控制基本规范第41条",
         ),
+        *_ATOMIC_RULES,
     ),
 )

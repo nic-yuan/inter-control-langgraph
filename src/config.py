@@ -30,8 +30,9 @@ from typing import Dict, Optional
 
 # 应用版本号：W1 起对外统一的版本口径（RUN.md / /api/status / CHANGELOG 都用它）
 # 2.1.0 = W1 安全止血；2.2.0 = W2 数据治理 + 部署形态 + 填写向导；
-# 2.3.0 = W3 Schema 全量校验 + 结果区重构；2.4.0 = W4 安全层接线（门4/门5）
-APP_VERSION = "2.4.0"
+# 2.3.0 = W3 Schema 全量校验 + 结果区重构；2.4.0 = W4 安全层接线（门4/门5）；
+# 2.5.0 = W5 HITL 逐项决策 + 资金/销售/核心控制拆题
+APP_VERSION = "2.5.0"
 
 logger = logging.getLogger(__name__)
 
