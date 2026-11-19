@@ -34,6 +34,10 @@ data/evidence/
 # HITL 运行时产物（W0-R2）
 data/hitl_checkpoints.sqlite
 data/hitl_runs.json
+# SQLite 旁文件：进程被强杀时会残留成未跟踪文件（验收发现）
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.sqlite-journal
 
 # 运行日志（LLM 调用审计 logs/llm_calls.jsonl 等，2.1.0 起）
 logs/
