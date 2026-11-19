@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，494 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，566 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -75,7 +75,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 > 此前这一步是静默无效的。**不配置 `.env` 也能完整运行**——确定性引擎不依赖大模型。
 > 全部配置项与安全默认值见 §6。
 
-> **启动自检**：`python scripts/g0_check.py` 逐项打印 2.1.0 验收项 PASS/FAIL
+> **启动自检**：`python scripts/g0_check.py` 逐项打印 G0 验收项（配置/持久化/鉴权/LLM 开关）PASS/FAIL
 > （版本、配置加载、持久化、外部模型开关、`/healthz`、CSRF、HITL、渲染），
 > 任一失败退出码 1，可直接当发布前卡口。
 
@@ -122,6 +122,11 @@ CSRF 头。容器部署与反代见 `DEPLOYMENT_GUIDE.md`。
 问卷由插件题库动态生成并按检查域分组；可勾选检查域做专项检查，
 可加载行业预填模板（自动带上建议的检查域与归一化答案）。
 
+> **生产形态（2.2.0 起）**：默认 `WSGI_SERVER=waitress`，用 waitress 多线程 WSGI 服务器，
+> 不再用 Flask 内置服务器对外服务；只有显式 `WSGI_SERVER=flask`（或 `dev`/`development`）
+> 才走开发服务器。镜像构建 / 容器启动 / waitress 路径**本机未实测**，详见 §2E 与
+> `DEPLOYMENT_GUIDE.md`。
+
 ### D. 命令行交付与跟踪
 
 ```bash
@@ -132,6 +137,32 @@ python scripts/quality_check.py      # 产出质量自检
 python scripts/g0_check.py           # G0 自检（2.1.0 验收项，失败 exit 1）
 python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 ```
+
+### E. 生产运行（waitress，2.2.0 起）
+
+生产/容器部署用 **waitress**（多线程、带超时保护的 WSGI 服务器），Flask 内置服务器只用于开发调试。
+`src.specialist_web` 同时提供 `create_app()` 工厂，也可交给 gunicorn 等外部 WSGI 服务器
+（WSGI 入口：`src.specialist_web:create_app`）。
+
+| 变量 | 默认 | 行为 |
+|---|---|---|
+| `WSGI_SERVER` | `waitress` | `waitress` → 用 waitress；`flask` / `dev` / `development` → Flask 内置服务器；**其它非法值** → 打印 `[警告] 未知 WSGI_SERVER=xxx，回退 Flask 开发服务器` 后走 Flask。大小写不敏感 |
+| `WAITRESS_THREADS` | `4` | waitress 工作线程数（非法值/0 按 4 处理，负数按 1；仅 `WSGI_SERVER=waitress` 时生效） |
+
+```bash
+# 默认即尝试 waitress（镜像内已装 waitress==3.0.2）
+PYTHONPATH=. python -m src.specialist_web
+
+# 明确用 Flask 开发服务器（仅本机调试）
+WSGI_SERVER=flask PYTHONPATH=. python -m src.specialist_web
+```
+
+- **未安装 waitress 时**会打印 `[提示] 未安装 waitress（pip install waitress），回退 Flask 开发服务器。`
+  并继续启动（不退出）——开发机不装也能跑，生产镜像已把依赖锁进 `requirements.txt`。
+- Dockerfile 已设 `ENV WSGI_SERVER=waitress` + `ENV WAITRESS_THREADS=4` + `HEALTHCHECK`
+  （`python -c` 探 `127.0.0.1:${PORT}/healthz`，不依赖 curl）；compose 也配了等价的 `healthcheck`。
+- ⚠️ **本机未实测**：当前交付环境没有 Docker，也没有安装 waitress，
+  「镜像构建 / 容器启动 / waitress 实际承载请求」均**未在本机验证**，只做了配置与文档自洽检查。
 
 ---
 
@@ -189,15 +220,17 @@ python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 494 passed / 1 skipped / 504 subtests（27 个测试文件）
+python -m pytest tests -q              # 566 passed / 1 skipped / 504 subtests（30 个测试文件）
                                        # W1 前基线：422 passed / 1 skipped / 504 subtests（23 个测试文件）
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
 python scripts/e2e_check.py            # 端到端 7 场景不变式校验
 python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 exit 1）
 ```
 
-分层：共 **27 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
-`test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`）——
+分层：共 **30 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
+`test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`；
+W2 新增 3 个 W21 守门文件：`test_w21_admin` 数据治理 / `test_w21_wizard` 向导与进度 /
+`test_w21_logging` 日志轮转）——
 `test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
 `test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、`test_w12_semantics`、
@@ -237,7 +270,11 @@ python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 ex
 | `SUPABASE_URL` / `SERVICE_ROLE_KEY` / `DB_URL` | 空 | 仅在 `PERSISTENCE_BACKEND=supabase` 时使用 |
 | `HITL_CHECKPOINT_DB` / `HITL_RUN_META` | `data/hitl_checkpoints.sqlite` / `data/hitl_runs.json` | 人工确认检查点库 / 运行元数据 |
 | `POLICY_RADAR_STALE_DAYS` / `LAST_REVIEWED` | `180` / `2026-10-14` | 政策雷达时效与核实日期 |
-| `LOG_LEVEL` | `INFO` | 日志级别 |
+| `WSGI_SERVER` | `waitress` | 生产 WSGI 服务器：`waitress`（默认）/ `flask`/`dev`/`development`；其它值告警后回退 Flask（见 §2E） |
+| `WAITRESS_THREADS` | `4` | waitress 线程数（仅 waitress 生效；非法值/0 按 4，负数按 1） |
+| `LOG_LEVEL` | `INFO` | 日志级别（DEBUG/INFO/WARNING/ERROR/CRITICAL） |
+| `LOG_FILE` / `LOG_DIR` | `logs/app.log` / `logs` | 文件日志位置（Web 入口落盘；脚本入口默认只 stdout），见 §7 |
+| `LOG_ROTATE_MB` / `LOG_BACKUPS` / `LOG_TO_FILE` | `10` / `3` / `1` | 按大小轮转阈值 / 保留份数 / 是否落盘，见 §7 |
 
 ### 6.3 加载与数据出境
 
@@ -250,3 +287,32 @@ python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 ex
 
 **对外部署最小要求**：`HOST=0.0.0.0` + 强 `WEB_AUTH_PASSWORD` + 反向代理终止 TLS +
 防火墙限制来源；`.env` 不进 git、不进镜像层；对外只暴露反代端口，不直接暴露 8501。
+
+---
+
+## 7. 日志位置与轮转（2.2.0 起）
+
+Web 服务入口（`src/specialist_web.main()`）会调用 `src/utils/logger.py` 的
+`setup_logging_from_env()`：**同时**输出 stdout 与 UTF-8 轮转文件，目录自动创建，
+重复调用不会重复挂 handler。脚本入口（`scripts/*.py`）**默认只输出 stdout、不落文件**
+（避免每个 CLI 命令都往仓库 `logs/` 里写东西）。
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `LOG_LEVEL` | `INFO` | DEBUG / INFO / WARNING / ERROR / CRITICAL |
+| `LOG_DIR` | `logs` | 日志目录（相对路径按仓库根目录解析；容器内即 `/app`） |
+| `LOG_FILE` | `logs/app.log` | 日志文件：绝对路径直接用；带目录的相对路径按仓库根解析；只给文件名时落在 `LOG_DIR` 下 |
+| `LOG_ROTATE_MB` | `10` | 单文件轮转阈值（MB，可写小数）；`<=0` 表示不轮转 |
+| `LOG_BACKUPS` | `3` | 保留的历史文件数（`app.log.1` ~ `app.log.3`） |
+| `LOG_TO_FILE` | `1` | 是否落盘；`0` = 只输出 stdout |
+
+- **位置**：容器内 `/app/logs/app.log`（compose 把宿主 `./logs` 挂到 `/app/logs`，容器重建不丢）；
+  LLM 调用审计另写 `logs/llm_calls.jsonl`（见 §6.1 第 3 条，默认开启、独立 10MB 轮转）。
+- **轮转**：按大小轮转，默认上限约 `LOG_ROTATE_MB × (LOG_BACKUPS + 1) ≈ 40MB`，
+  长期运行不会把磁盘写满；Windows/容器下都由 Python 标准库完成，无需 logrotate。
+- **失败语义**：日志目录不可建 / 无权限时**静默回退 stdout**，不阻断服务启动；
+  日志组件自身异常不会让检查流程失败。
+- **级别**：由 `LOG_LEVEL` 决定；改级别需重启进程（当前不做热加载）。
+- **排障顺序**：`logs/app.log`（应用日志）→ `logs/llm_calls.jsonl`（外部模型调用留痕，
+  含节点/模型/prompt 字符数/耗时/成败）→ `docker compose logs --tail=200 app`。
+

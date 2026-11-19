@@ -1,7 +1,42 @@
 # 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
 > 只记**还没做**的。已完成的在 `ACCEPTANCE.md`、`CHANGELOG.md` 与 git 历史里。
-> 最后更新：2026-11-19（W1 / 2.1.0 后）
+> 最后更新：2026-11-19（W2 / 2.2.0 后）
+
+---
+
+## W2（2.2.0，2026-11-19）已完成 —— 供回溯，勿重复做
+
+- **部署形态（W2-B）**：生产默认 `WSGI_SERVER=waitress`（`WAITRESS_THREADS=4`），
+  Flask 内置服务器仅在显式 `WSGI_SERVER=flask/dev/development` 时使用；非法值告警后回退；
+  未安装 waitress 时打印提示并回退 Flask（不退出）。`requirements.txt` 锁定
+  `waitress==3.0.2`；提供应用工厂 `src.specialist_web:create_app`（可交 gunicorn）；
+  `Dockerfile` 增加 `ENV WSGI_SERVER=waitress` + `ENV WAITRESS_THREADS=4` + `HEALTHCHECK`
+  （python 探 `/healthz`，不依赖 curl）；`docker-compose.yml` 增加 `healthcheck` 与
+  `LOG_LEVEL` / `LOG_DIR` / `LOG_FILE` 环境变量。
+- **文件日志与轮转（W2-B）**：`src/utils/logger.py` 新增 `setup_logging_from_env()`——
+  stdout + `RotatingFileHandler`（UTF-8、按大小轮转），`LOG_LEVEL` / `LOG_FILE` / `LOG_DIR` /
+  `LOG_ROTATE_MB`(10) / `LOG_BACKUPS`(3) / `LOG_TO_FILE`(1) 可配；`logs/` 自动创建；
+  幂等；写盘失败静默回退 stdout；脚本入口保持只写 stdout。守门：`tests/test_w21_logging.py`。
+- **数据治理（W2-A）**：`scripts/admin.py`（`stats/backup/restore/cleanup/vacuum/orphans`，
+  支持 `--json/--dry-run/--yes`）+ `src/persistence/retention.py`（只读统计、manifest 逐文件
+  sha256、恢复先校验后落盘、孤儿证据回收、按时间清理、VACUUM）；`delete_case`/`delete_evidence`
+  现在同时删除物理证据文件；四个破坏性函数加 `confirm` 护栏（CLI 必须 `--yes`）。
+  守门：`tests/test_w21_admin.py`（50 项）。
+- **填写向导与真实进度（W2-C）**：左栏 4 步向导 + 粘性导航 + 运行前检查清单；异步任务
+  `POST /api/check/start` + `GET /api/check/progress/<id>`，中栏按 LangGraph 节点显示
+  S0–S8 真实进度。守门：`tests/test_w21_wizard.py`（9 项）。
+
+### W2 明确「未实测」项（下次有环境必须复验）
+
+- **本机无 Docker，镜像构建未实测**：`docker build` / `docker compose up` 均未在本机执行，
+  Dockerfile 的 `HEALTHCHECK`、compose 的 `healthcheck` 与 nginx 反代只在配置层自洽，
+  需在有 Docker 的机器上按 `DEPLOYMENT_GUIDE.md` §四/§六 复验（`docker compose ps` → healthy，
+  `curl /healthz` → 200，`logs/app.log` 生成）。
+- **本机未安装 waitress，waitress 承载请求未实测**：仅验证了配置读取与 Flask 回退路径；
+  `pip install waitress` 后需实测 `WSGI_SERVER=waitress` 下并发/超时表现。
+- **未做并发压测**：waitress 线程数 `WAITRESS_THREADS=4` 为起步值，SQLite 单写者下的
+  多线程并发行为未压测。
 
 ---
 
@@ -156,6 +191,14 @@
       （W1 已把"完全无鉴权"补到"单口令"，这里记的是剩余缺口。）
 
 - [ ] **案例库容量与清理**：`/api/cases` 返回上限 50 条，无分页与归档。
+      W2 已提供 `admin.py cleanup/vacuum` 做离线治理，但**在线分页/归档 UI 仍未做**。
+
+- [ ] **测试数据隔离（W2 事故后新增，优先）**：
+      W2-A 首轮测试曾误用真实 `data/` 清理了约 443 条历史测试/演示案例（见 CHANGELOG
+      「已知事故与改进」）。新测试已全部用 tmp 路径 + `confirm=True`，但**仍有一批旧测试**
+      （如 `test_specialist_workflow` 的持久化用例）直接 `Store()` 写仓库 `data/`。
+      建议：`Store` 支持 `SPECIALIST_DATA_DIR` 环境变量，`tests/conftest.py` 在 import 前
+      把数据目录整体重定向到 pytest 临时目录，彻底隔离真实数据。
 
 - [ ] **并发与性能**：单次检查约 0.2–20s（取决于是否接 LLM）。
       未做并发压测；LangGraph 的 SqliteSaver 在多进程下需验证。

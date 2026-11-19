@@ -5,6 +5,89 @@
 
 ---
 
+## [2.2.0] - 2026-11-19
+
+W2「可部署 + 可运维」。核心判断：**能跑通不等于能上线**——2.1.0 把安全默认值收紧了，
+但生产形态仍在用 Flask 内置服务器、日志只进 stdout（容器重建即丢）、容器没有健康检查。
+本轮补齐部署形态与可观测性；同版本另含数据治理（备份/恢复/清理/孤儿证据/VACUUM，
+`scripts/admin.py`）。
+
+### 新增（Added）
+
+- **生产 WSGI：waitress**。`WSGI_SERVER` 默认 `waitress`（大小写不敏感）；显式
+  `flask`/`dev`/`development` 才用 Flask 内置服务器；其它非法值打印
+  `[警告] 未知 WSGI_SERVER=xxx，回退 Flask 开发服务器` 后回退。
+  `WAITRESS_THREADS` 默认 4（非法值/0 按 4 处理，负数按 1）。未安装 waitress 时打印
+  `[提示] 未安装 waitress（pip install waitress），回退 Flask 开发服务器。` 并继续启动。
+- **应用工厂 / WSGI 入口**：`src.specialist_web:create_app`，可交给 gunicorn 等外部服务器。
+- **文件日志与轮转**：`src/utils/logger.py` 新增 `setup_logging_from_env()`——stdout +
+  `RotatingFileHandler`（UTF-8、按大小轮转）；`LOG_LEVEL`（INFO）/ `LOG_DIR`（logs）/
+  `LOG_FILE`（logs/app.log）/ `LOG_ROTATE_MB`（10）/ `LOG_BACKUPS`（3）/
+  `LOG_TO_FILE`（1）可配；`logs/` 自动创建；幂等；写盘失败**静默回退 stdout**。
+  Web 入口落盘，脚本入口保持只写 stdout。守门：`tests/test_w21_logging.py`。
+- **容器健康检查**：`Dockerfile` 增加 `HEALTHCHECK`（`python -c` 探 `127.0.0.1:${PORT}/healthz`，
+  不引入 curl）；`docker-compose.yml` 的 `app` 服务增加等价 `healthcheck`
+  （interval 30s / timeout 5s / retries 3 / start_period 20s）。
+- **日志配置项**写入 `.env.example`（`LOG_*` 与 `WSGI_SERVER` / `WAITRESS_THREADS`，带注释与默认值）。
+- **数据治理 CLI**：新增 `scripts/admin.py`（`stats` / `backup` / `restore` / `cleanup` /
+  `vacuum` / `orphans`，支持 `--json` / `--dry-run` / `--yes`）与
+  `src/persistence/retention.py`（只读统计、备份 manifest 含逐文件 sha256、恢复先校验后落盘、
+  孤儿证据回收、按时间清理案例、VACUUM）。修复 `delete_case` / `delete_evidence`
+  只删数据库记录、不删物理文件的问题。
+- **破坏性操作护栏**：`cleanup_old_cases` / `purge_orphan_evidence` / `vacuum_db` / `restore`
+  新增 `confirm=False`，未显式确认抛 `ValueError`；CLI 必须 `--yes` 才执行，否则只演练。
+- **填写向导与真实进度**：左栏改为 4 步向导（基础信息 → 检查域/问卷 → 材料与访谈 → 运行），
+  粘性「上一步 / 下一步 / 开始检查」；问卷域实时覆盖率、按域进度与「全选/清空/推荐域」；
+  运行前检查清单。新增异步检查任务接口 `POST /api/check/start` +
+  `GET /api/check/progress/<task_id>`，中栏 S0–S8 显示**真实节点进度**（不再是一次性点亮的装饰）。
+
+### 已知事故与改进（2026-11-19）
+
+- 事故：W2-A 首轮测试未隔离真实数据目录，`cleanup_old_cases` / `purge_orphan_evidence`
+  误清理了本地 `data/specialist.db` 中约 443 条**历次测试/演示**案例（证据表为 0 行，
+  无登记证据丢失；`data/` 从未纳入 git，无法回滚）。已确认无真实业务数据可考。
+- 改进：① 测试全部改为 tmp 路径 + `confirm=True`，并 monkeypatch `retention` 的
+  默认路径常量；② 四个破坏性函数加 `confirm` 护栏，CLI 必须 `--yes`；
+  ③ 建议（未做，见 BACKLOG）：给仍直接写真实 `Store()` 的旧测试补 tmp store 隔离。
+
+### 变更（Changed）
+
+- `requirements.txt` 锁定 `waitress==3.0.2`（生产 WSGI；Flask 内置服务器仅开发用）。
+- `Dockerfile`：`ENV WSGI_SERVER=waitress`、`ENV WAITRESS_THREADS=4`，保留
+  `CMD ["python","-B","-m","src.specialist_web"]`。
+- `docker-compose.yml`：`app.environment` 增加 `WSGI_SERVER`/`WAITRESS_THREADS`/`LOG_LEVEL`/
+  `LOG_DIR`/`LOG_FILE`；端口仍 `8501:8501`，`.env` 仍只读挂载。
+- `.dockerignore`：排除 `logs/`、`output/`（运行期产物，由 volume 提供，不进构建上下文）。
+- 版本号 `APP_VERSION` 升至 **2.2.0**（页面标题与 `/healthz` 同步显示）。
+
+### 文档（Docs）
+
+- `RUN.md`：§2 新增「E. 生产运行（waitress）」；§6.2 配置表补 `WSGI_SERVER` / `WAITRESS_THREADS`
+  与 `LOG_*`；新增 §7「日志位置与轮转」。
+- `DEPLOYMENT_GUIDE.md`：新增 §三「WSGI 服务器与文件日志」；§六 健康检查改为"已内置"并给出
+  等价片段；§七 数据/备份表补 `logs/app.log`；§八 补 waitress/日志/并发注意事项。
+- `BACKLOG.md`：新增 W2 段，并单列「本机无 Docker，镜像构建未实测」等未实测项。
+
+### 未实测（Known untested，交付时必须如实说明）
+
+- **本机无 Docker**：`docker build` / `docker compose up` / nginx 反代 / `HEALTHCHECK`
+  生效均**未在本机执行**，只做配置自洽核对；需在有 Docker 的机器按
+  `DEPLOYMENT_GUIDE.md` §四/§六 复验。
+- **本机未安装 waitress**：waitress 实际承载请求**未实测**（仅验证了配置读取与
+  Flask 回退提示路径）。
+- **未做并发压测**：`WAITRESS_THREADS=4` 为起步值，SQLite 单写者下的并发行为未验证。
+
+### 测试（Tests）
+
+- 新增 `tests/test_w21_logging.py`（13 项：落盘、轮转参数与实际轮转、幂等、
+  `LOG_TO_FILE=0`、`LOG_LEVEL`、写盘失败静默回退、老接口语义不变）。
+- **全量回归**：**566 passed / 1 skipped / 504 subtests / 0 failed（30 个测试文件）**。
+  W2 新增 3 个守门文件：`test_w21_admin`（50 项，数据治理与破坏性操作护栏）、
+  `test_w21_wizard`（9 项，四步向导 + S0–S8 真实进度）、`test_w21_logging`（13 项，日志落盘/轮转/幂等）。
+  e2e 7/7、`g0_check` 10/10 通过。
+
+---
+
 ## [2.1.0] - 2026-11-19
 
 W1「安全止血 + 工作台速赢」。核心判断：**能跑通不等于能交付**——本轮把"配了不生效、
