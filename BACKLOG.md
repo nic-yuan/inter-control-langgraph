@@ -1,7 +1,31 @@
 # 内控专项检查 Agent · 剩余技术债（BACKLOG）
 
-> 只记**还没做**的。已完成的在 `ACCEPTANCE.md` 与 git 历史里。
-> 最后更新：2026-10-14（W13 后）
+> 只记**还没做**的。已完成的在 `ACCEPTANCE.md`、`CHANGELOG.md` 与 git 历史里。
+> 最后更新：2026-11-19（W1 / 2.1.0 后）
+
+---
+
+## W1（2.1.0，2026-11-19）已完成 —— 供回溯，勿重复做
+
+- **配置链路真实生效**：新增 `src/config.py` 集中配置层，入口 `bootstrap()` 自动加载
+  `.env` 且不覆盖已有环境变量；`cp .env.example .env` 从"静默无效"变为真的生效。
+  守门：`tests/test_w20_config.py`。
+- **安全止血**：`HOST` 默认 `127.0.0.1`；非回环地址未设 `WEB_AUTH_PASSWORD` 时拒绝启动；
+  设置口令后启用 `/login`，未登录 API 401，写操作强制 CSRF；上传限额默认 32MB 并与
+  nginx 对齐。守门：`tests/test_w20_web_security.py`。
+- **持久化显式化**：`PERSISTENCE_BACKEND` 默认 `sqlite`，只有显式 `supabase` 才上云，
+  不再"机器上有 SUPABASE_* 就偷偷换库"。
+- **数据出境默认关 + LLM 审计**：`LLM_ENABLED` 默认 0；调用写 `logs/llm_calls.jsonl`
+  （`LLM_AUDIT_LOG=0` 可关）；报告披露"外部模型已调用 / 未调用（材料未出本机）"。
+- **渲染修复**：新增 `src/utils/markdown.py`，报告/RCM/打印导出由原始 Markdown 改为
+  渲染后的 HTML（真 `<h>` / `<table>`）。
+- **HITL 可用性**：修复 S5 空面板、跑完导出失效；补"待确认续跑 / 显式放弃"
+  （`/api/check/hitl/pending/<thread_id>`、`/api/check/hitl/cancel`）与 `/healthz`。
+- **文档与自检**：`RUN.md` / `使用说明.md` / `DEPLOYMENT_GUIDE.md` 纠错；
+  新增 `scripts/g0_check.py`（10 项验收自检）与 `CHANGELOG.md`。
+- **遗留（本 W1 未做，已排入 W2–W6）**：4 个"无入口能力"只补了 HITL 续跑/取消，
+  其余（访谈提纲/分析入口、证据管理入口、案例删除入口、两期对比入口）仍缺 UI 入口；
+  账号体系与案例隔离仍未做（当前是单口令登录）。详见 `CHANGELOG.md` 与后续 W 任务。
 
 ---
 
@@ -126,8 +150,10 @@
       材料字段。实务上制度手册/盘点表/对账表识别率高，可按文件名与正文
       关键词自动归类，人工确认即可。
 
-- [ ] **多用户与权限**：当前单机单人使用，案例库无用户隔离。
-      要做成事务所在内部多人共用，需要账号体系与案例可见性控制。
+- [ ] **多用户与权限**：当前是"单口令登录"（W1 新增 `WEB_AUTH_PASSWORD` + `/login` +
+      CSRF），仍**没有账号体系**、案例可见性控制与操作审计。要做成事务所在内部多人共用，
+      需要用户表、角色（填报/复核/查看）、案例归属与访问控制。
+      （W1 已把"完全无鉴权"补到"单口令"，这里记的是剩余缺口。）
 
 - [ ] **案例库容量与清理**：`/api/cases` 返回上限 50 条，无分页与归档。
 
@@ -169,3 +195,9 @@
 | 模型经 severity_hint 直接决定缺陷等级 | W14（删除 `_severity_to_signals` 通道） |
 | 访谈分析金额示例 100 诱导模型编金额 | W14（示例改 0 + 守门测试） |
 | 全量分母致结论恒为"无法评定" | W13（按作答反推范围） |
+| `cp .env.example .env` 配了等于没配（无代码读 .env） | W1/2.1.0（`config.bootstrap()` 自动加载） |
+| 默认监听 `0.0.0.0` 且完全无鉴权，案例库暴露给内网 | W1/2.1.0（默认 127.0.0.1 + 口令强制 + CSRF） |
+| 机器上恰好有 `SUPABASE_*` 就悄悄切换云端存储 | W1/2.1.0（`PERSISTENCE_BACKEND` 默认 sqlite） |
+| 外部模型默认可用、材料可能出域且无留痕/披露 | W1/2.1.0（`LLM_ENABLED` 默认 0 + JSONL 审计 + 报告披露） |
+| 报告/RCM/打印导出把 Markdown 原样显示（不可读） | W1/2.1.0（`src/utils/markdown.py` 渲染成 HTML） |
+| HITL S5 面板为空、跑完导出失效、放弃后 pending 清不掉 | W1/2.1.0（S5 measures 渲染 + docs_html + cancel） |

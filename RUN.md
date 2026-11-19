@@ -57,7 +57,7 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 
 ## 2. 运行方式
 
-> **本次评分的实测环境**（所有命令按下述解释器验证过，405 项测试与 7 个端到端场景均在此环境通过）：
+> **本次评分的实测环境**（所有命令按下述解释器验证过，494 项测试与 7 个端到端场景均在此环境通过；W1 前基线为 422 项）：
 > ```bash
 > PY="C:/Users/espre/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 > ```
@@ -68,6 +68,16 @@ specialist_scope(S0/S1) → 文档/访谈分析 → specialist_assess(S2/S3)
 > - `scripts\setup.bat` —— 创建 .venv + 装依赖（首次运行一次即可）
 > - `scripts\run_demo.bat` —— 离线确定性演示
 > - `scripts\start_web.bat` —— 启动 Web 工作台
+
+> **配置加载（2.1.0 起）**：入口（Web 服务与全部脚本）会调用 `src/config.py` 的
+> `bootstrap()` **自动读取仓库根目录 `.env`**，并且**不覆盖已存在的环境变量**
+> （命令行 `export` / 容器环境变量优先）。所以 `cp .env.example .env` 现在真的生效；
+> 此前这一步是静默无效的。**不配置 `.env` 也能完整运行**——确定性引擎不依赖大模型。
+> 全部配置项与安全默认值见 §6。
+
+> **启动自检**：`python scripts/g0_check.py` 逐项打印 2.1.0 验收项 PASS/FAIL
+> （版本、配置加载、持久化、外部模型开关、`/healthz`、CSRF、HITL、渲染），
+> 任一失败退出码 1，可直接当发布前卡口。
 
 ### A. 离线确定性演示（无需 LLM、无需 LangGraph）
 
@@ -101,8 +111,13 @@ result["dashboard"]             # 健全度分 / 风险指数
 ### C. Web 工作台
 
 ```bash
-PYTHONPATH=. python -m src.specialist_web      # http://127.0.0.1:8501
+PYTHONPATH=. python -m src.specialist_web      # 默认 http://127.0.0.1:8501
 ```
+
+默认只监听本机（`HOST=127.0.0.1`，不是 `0.0.0.0`）。要让同网络的机器访问，必须
+**同时**设 `HOST=0.0.0.0` 与 `WEB_AUTH_PASSWORD`，否则进程拒绝启动；设置口令后
+浏览器先跳转 `/login`，未登录调用 API 返回 401，启用登录后页面的写操作自动携带
+CSRF 头。容器部署与反代见 `DEPLOYMENT_GUIDE.md`。
 
 问卷由插件题库动态生成并按检查域分组；可勾选检查域做专项检查，
 可加载行业预填模板（自动带上建议的检查域与归一化答案）。
@@ -114,6 +129,7 @@ python scripts/deliver.py package --case my_case.json --out 交付包/
 python scripts/deliver.py compare --prev-id <id1> --curr-id <id2>
 python scripts/e2e_check.py          # 端到端 7 场景不变式校验
 python scripts/quality_check.py      # 产出质量自检
+python scripts/g0_check.py           # G0 自检（2.1.0 验收项，失败 exit 1）
 python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 ```
 
@@ -137,31 +153,100 @@ python scripts/import_yyzy.py <pdf>  # 导入应用指引官方 PDF 到制度库
 
 ## 4. API
 
+工作台共 **24 条路由**：原有 19 条 + W1（2.1.0）新增 5 条安全/续跑入口。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/` | Web 界面 |
-| POST | `/api/check` | 跑一次检查并存档 |
-| POST | `/api/check/hitl` · `/resume` · `/pending` | HITL 交互 |
+| GET | `/healthz` | 健康检查（公开）：`ok` / `version` / `persistence` / `llm_enabled` / `auth_enabled` / `langgraph` |
+| GET/POST | `/login` | 登录页 / 提交口令（仅设置 `WEB_AUTH_PASSWORD` 后启用，否则 302 回 `/`） |
+| GET | `/logout` | 退出登录 |
+| POST | `/api/check` | 跑一次检查并存档（返回 `summary` / `docs` / `docs_html` / `case_id`） |
+| POST | `/api/check/hitl` | 启动带人工确认的检查，推进到第一个决策点 |
+| POST | `/api/check/hitl/resume` | 注入人工决策继续推进（`thread_id` + `decision`） |
+| GET | `/api/check/hitl/pending` | 待人工确认的运行列表（重启后可继续） |
+| GET | `/api/check/hitl/pending/<thread_id>` | 读取待确认现场（中断载荷，供"继续确认"展示） |
+| POST | `/api/check/hitl/cancel` | 放弃待确认运行并标记 `abandoned`（缺 `thread_id` → 400，不存在 → 404） |
 | GET | `/api/prefill` | 按业务类型取预填模板（含建议检查域） |
-| GET | `/api/cases` · `/api/cases/<id>` | 案例列表 / 详情 |
+| GET | `/api/cases` · `/api/cases/<id>` | 案例列表 / 详情（详情附渲染后的 `docs_html`） |
+| DELETE | `/api/cases/<id>` | 删除案例 |
 | GET | `/api/cases/compare?a=&b=` | 两期对比（整改跟踪） |
-| GET | `/api/export/<case_id>` | 导出 Word |
+| GET | `/api/export/<case_id>?format=word` 或 `html` | 导出 Word / 打印版 HTML |
+| POST | `/api/parse` | 上传文件解析并匹配输入材料字段 |
 | POST | `/api/evidence/<case_id>` | 上传证据 |
-| POST | `/api/interview/outline` · `/analyze` | 访谈提纲 / 访谈分析（需 LLM） |
-| GET | `/api/status` | 运行状态 |
+| GET | `/api/evidence/<case_id>` | 列出证据 |
+| GET | `/api/evidence/<evidence_id>/download` | 下载证据 |
+| DELETE | `/api/evidence/<evidence_id>` | 删除证据 |
+| POST | `/api/interview/outline` · `/api/interview/analyze` | 访谈提纲 / 访谈分析（需服务端 `LLM_ENABLED=1`，否则 403） |
+| GET | `/api/status` | 运行状态（`langgraph` / `upload` / `llm` / `persistence` / `version`） |
+
+> 所有 `/api/*` 在启用登录（设置了 `WEB_AUTH_PASSWORD`）后要求已认证：未登录返回 401，
+> 写操作另需 `X-CSRF-Token`（页面自动带上），校验失败返回 403。`/healthz`、`/login`、
+> `/static/*` 为公开路径。
 
 ---
 
 ## 5. 测试
 
 ```bash
-python -m pytest tests -q              # 405 passed, 1 skipped, 504 subtests
+python -m pytest tests -q              # 494 passed / 1 skipped / 504 subtests（27 个测试文件）
+                                       # W1 前基线：422 passed / 1 skipped / 504 subtests（23 个测试文件）
 python tests/eval/baseline.py diff     # 与基线比对，确认无回归
+python scripts/e2e_check.py            # 端到端 7 场景不变式校验
+python scripts/g0_check.py             # G0 自检（2.1.0 验收项，失败 exit 1）
 ```
 
-分层：`test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
+分层：共 **27 个测试文件**（W1 新增 4 个 W20 守门文件：`test_w20_config` /
+`test_w20_markdown` / `test_w20_llm_audit` / `test_w20_web_security`）——
+`test_w0_debt`、`test_w1_regulations`、`test_w2_schemas/metrics/corpus`、
 `test_w3_safety`、`test_w4_plugins`、`test_w5_regulations`、`test_w6_safety`、
-`test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、
-`test_w12_semantics`、`test_w14_semantics_corpus`、`test_w14_llm_prompt_guard`、
-`test_w15_recon`、`test_w16_new_domains`、`test_w17_llm_degradation`、
-`test_w18_deployment_sanity`、`test_evidence_integrity`、`test_specialist_workflow`。
+`test_w7_robustness`、`test_w9_delivery`、`test_w10_dashboard`、`test_w12_semantics`、
+`test_w14_semantics_corpus`、`test_w14_llm_prompt_guard`、`test_w15_recon`、
+`test_w16_new_domains`、`test_w17_llm_degradation`、`test_w18_deployment_sanity`、
+`test_w19_four_state`、`test_evidence_integrity`、`test_llm_enhanced`、
+`test_specialist_workflow`。
+
+---
+
+## 6. 安全与配置
+
+2.1.0 的默认姿态是"**最小暴露**"：只监听本机、外部模型关闭、数据留在本地。
+
+### 6.1 三条硬约束（2.1.0 起强制，不可绕过）
+
+1. **默认只绑本机**：`HOST` 默认 `127.0.0.1`，同一网络的其它机器默认访问不到。
+2. **对外监听必须设口令**：设 `HOST=0.0.0.0`（或任何非回环地址）而没设
+   `WEB_AUTH_PASSWORD` 时，进程**拒绝启动**（退出码 2），不会"裸奔"对外。
+3. **外部模型默认关闭**：`LLM_ENABLED` 默认 `0`，不配置就等于不用，企业材料不出本机；
+   显式开启后，报告会披露"外部模型：已调用"，且每次调用写
+   `logs/llm_calls.jsonl` 留痕（`LLM_AUDIT_LOG=0` 可关）。
+
+### 6.2 配置项总览
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `HOST` | `127.0.0.1` | 监听地址。**非回环地址（如 `0.0.0.0`）必须同时设 `WEB_AUTH_PASSWORD`，否则拒绝启动**（退出码 2） |
+| `PORT` | `8501` | 端口；Dockerfile / docker-compose / nginx.conf 须与此一致 |
+| `WEB_AUTH_PASSWORD` | 空（不启用登录） | 设置后启用 `/login` 登录页；未登录访问 API 返回 401，页面写操作需 CSRF 头（自动携带），校验失败 403 |
+| `WEB_SECRET_KEY` | 空（进程内随机） | 会话签名密钥。不设则每次重启旧会话失效；多实例/需要保持登录时固定它 |
+| `LLM_ENABLED` | `0` | **外部模型总闸，默认关闭**。为 0 时页面勾选也不调用，`/api/interview/*` 返回 403 |
+| `LLM_AUDIT_LOG` | `1` | LLM 调用留痕开关。开启时每次调用写 `logs/llm_calls.jsonl`（>10MB 轮转为 `.1`） |
+| `PERSISTENCE_BACKEND` | `sqlite` | `sqlite`（默认，本地 `data/`）/ `supabase`（显式才上云）/ `auto`（旧探测行为） |
+| `MAX_UPLOAD_MB` | `32` | 上传大小上限；`nginx.conf` 的 `client_max_body_size` 不得小于此值（当前两边都是 32），改一处必须同步另一处 |
+| `DEEPSEEK_API_KEY` / `_BASE_URL` / `_MODEL` | 空 / 官方 / `deepseek-flash` | 仅在 `LLM_ENABLED=1` 时使用 |
+| `SUPABASE_URL` / `SERVICE_ROLE_KEY` / `DB_URL` | 空 | 仅在 `PERSISTENCE_BACKEND=supabase` 时使用 |
+| `HITL_CHECKPOINT_DB` / `HITL_RUN_META` | `data/hitl_checkpoints.sqlite` / `data/hitl_runs.json` | 人工确认检查点库 / 运行元数据 |
+| `POLICY_RADAR_STALE_DAYS` / `LAST_REVIEWED` | `180` / `2026-10-14` | 政策雷达时效与核实日期 |
+| `LOG_LEVEL` | `INFO` | 日志级别 |
+
+### 6.3 加载与数据出境
+
+**加载优先级**：已存在的进程环境变量 > `.env` 文件（`bootstrap()` 不覆盖）。容器里
+`environment:` / `env_file:` 因此天然优先于镜像内的 `.env`。
+
+**数据出境**：默认 `LLM_ENABLED=0`，企业材料不出本机；只有显式开启并配好 key 后，
+文档分析/访谈分析等环节才会把材料发往外部 API，调用有 `logs/llm_calls.jsonl` 留痕，
+报告首页也会披露"外部模型：已调用 / 未调用（材料未出本机）"。
+
+**对外部署最小要求**：`HOST=0.0.0.0` + 强 `WEB_AUTH_PASSWORD` + 反向代理终止 TLS +
+防火墙限制来源；`.env` 不进 git、不进镜像层；对外只暴露反代端口，不直接暴露 8501。
