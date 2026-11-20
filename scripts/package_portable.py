@@ -48,7 +48,7 @@ PACKAGE_FORMAT = "portable-package/1"
 PYTHON_REQUIRES = ">=3.11"
 
 # 白名单：运行所需的目录（递归收集，命中排除规则的跳过）
-INCLUDE_DIRS: Tuple[str, ...] = ("src", "schemas", "scripts", "templates", "static")
+INCLUDE_DIRS: Tuple[str, ...] = ("src", "schemas", "scripts", "templates", "static", "演示")
 
 # 白名单：根目录文件（必带）
 ROOT_FILES: Tuple[str, ...] = (
@@ -67,6 +67,10 @@ OPTIONAL_ROOT_FILES: Tuple[str, ...] = (
     "FAQ.md",
     "验收单.md",
     "真实案例试跑记录.md",
+    "报名材料.md",
+    "部署说明.md",
+    "THIRD_PARTY_NOTICES.md",
+    "支持与数据保密说明.md",
 )
 
 # 排除规则（相对仓库根的通配语义，写进 manifest 供审计）
