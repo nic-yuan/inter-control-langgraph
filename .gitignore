@@ -41,3 +41,8 @@ data/*.sqlite-journal
 
 # 杩愯鏃ュ織锛圠LM 璋冪敤瀹¤ logs/llm_calls.jsonl 绛夛紝2.1.0 璧凤級
 logs/
+
+# 生成的提交/便携包（不随仓库提交）
+*.zip
+dist/
+

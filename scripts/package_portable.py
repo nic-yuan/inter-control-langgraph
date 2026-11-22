@@ -48,7 +48,7 @@ PACKAGE_FORMAT = "portable-package/1"
 PYTHON_REQUIRES = ">=3.11"
 
 # 白名单：运行所需的目录（递归收集，命中排除规则的跳过）
-INCLUDE_DIRS: Tuple[str, ...] = ("src", "schemas", "scripts", "templates", "static", "演示")
+INCLUDE_DIRS: Tuple[str, ...] = ("src", "schemas", "scripts", "templates", "static")
 
 # 白名单：根目录文件（必带）
 ROOT_FILES: Tuple[str, ...] = (
