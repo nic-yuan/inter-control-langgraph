@@ -42,9 +42,15 @@ def build(parent):
     src = os.path.join(base, "02-Demo", "内控智能体-源码")
     cp(["src", "schemas", "scripts", "templates", "static", "requirements.txt", ".env.example",
         "README.md", "RUN.md", "使用说明.md", "LICENSE", "DEPLOYMENT_GUIDE.md"], src)
-    pkg = os.path.join(ROOT, "内控智能体便携包_v2.9.0.zip")
-    if os.path.exists(pkg):
+    pkg = None
+    for d in (ROOT, os.path.join(ROOT, "dist")):
+        cand = os.path.join(d, "内控智能体便携包_v2.9.0.zip")
+        if os.path.exists(cand):
+            pkg = cand; break
+    if pkg:
         shutil.copy2(pkg, os.path.join(base, "02-Demo", "内控智能体便携包_v2.9.0.zip"))
+    else:
+        print("  [warn] 未找到 内控智能体便携包_v2.9.0.zip（先运行 scripts/package_portable.py）")
     demo = os.path.join(base, "03-演示视频")
     cp(["演示/工作流演示.gif", "演示/录屏/操作录屏分镜脚本.md"], demo)
     for v in ("演示视频.mp4", "演示/演示视频.mp4"):
