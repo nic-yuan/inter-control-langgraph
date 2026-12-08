@@ -1,4 +1,4 @@
-"""
+﻿"""
 LLM 增强端到端测试
 
 使用真实测试数据（访谈记录 + 制度文件 + 组织架构）跑完整流程：
@@ -32,7 +32,7 @@ def _read_file(name):
 
 def _build_case(existing_system: bool = False):
     return {
-        "company": "星海跨境贸易（深圳）有限公司",
+        "company": "示例贸易（深圳）有限公司",
         "business_type": "跨境-Temu半托管合规",
         "platforms": ["Temu", "Amazon"],
         "markets": ["美国", "欧洲"],
@@ -237,7 +237,7 @@ class TestLLMEnhanced(unittest.TestCase):
         """访谈提纲生成：基于公司信息生成COSO五要素提纲"""
         from src.llm.deepseek_client import generate_interview_outline
         info = {
-            "company": "星海跨境", "business_type": "跨境-Temu半托管合规",
+            "company": "示例跨境", "business_type": "跨境-Temu半托管合规",
             "main_business": "跨境家居销售", "employee_count": "80人",
             "annual_revenue": "3000万",
             "org_structure": "采购/运营/财务/仓储",

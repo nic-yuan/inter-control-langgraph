@@ -1,4 +1,4 @@
-"""
+﻿"""
 内控专项检查 · Web 三栏工作台 v2
 
 输入双通道：
@@ -825,7 +825,7 @@ button.small{padding:4px 10px;font-size:12px;margin-top:4px}
   <!-- ====== 左栏：基础信息 + 上传 ====== -->
   <div class="col left">
     <h3>第一层：基础信息</h3>
-    <label>公司名称 *</label><input id="company" value="星海跨境贸易（深圳）有限公司">
+    <label>公司名称 *</label><input id="company" value="示例贸易（深圳）有限公司">
     <label>主营业务</label><input id="main_business" value="通过 Temu/Amazon 向欧美销售家居用品">
     <label>业务类型 *</label>
     <div style="display:flex;gap:6px">

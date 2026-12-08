@@ -1,4 +1,4 @@
-"""
+﻿"""
 端到端演示：内控专项检查引擎（确定性，无需 LLM）
 
 用法：
@@ -19,7 +19,7 @@ from src.policy_radar import format_alerts
 
 # 样例：一家"完全没有内控制度"的跨境 Temu 半托管商家
 DEMO_CASE = {
-    "company": "星海跨境贸易（深圳）有限公司",
+    "company": "示例贸易（深圳）有限公司",
     "business_type": "跨境-Temu半托管合规",
     "industry": "跨境",
     "platforms": ["Temu"],
