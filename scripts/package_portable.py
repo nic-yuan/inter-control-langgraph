@@ -95,6 +95,7 @@ EXCLUDES: Tuple[str, ...] = (
 # 目录名级排除（os.walk 直接剪枝，连遍历都不进去）
 _EXCLUDE_DIR_NAMES = frozenset({
     ".git", "data", "logs", "output", "archives", "reference_thesis", "tests",
+    "档案",  # 项目档案：历史记录/参赛原件/参考文献，不进便携包
     "__pycache__", ".pytest_cache", ".meoo", ".trae", ".workbuddy", ".idea",
     ".vscode", "node_modules", ".venv", "venv",
 })

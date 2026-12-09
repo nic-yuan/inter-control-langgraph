@@ -1,12 +1,34 @@
-# 部署指南（Docker Compose + Nginx）
+# 内控专项检查 Agent 部署指南
 
-> 当前应用入口是 **Flask 三栏工作台** `src/specialist_web.py`，版本 **2.9.0**，
-> **默认只监听本机 `HOST=127.0.0.1`、端口 `PORT=8501`**；生产形态用
-> **waitress**（`WSGI_SERVER=waitress`，2.2.0 起），文件日志按大小轮转（见 §三）。
-> 描述钉钉机器人、Streamlit 界面、5000 端口的旧部署文档已移至
-> `archives/旧文档/`，其涉及的代码在本仓库中已删除。
+> 本文与 `部署说明.md` 分工：客户一页版留在 `部署说明.md`，本文是运维细节。两份原文（`部署说明.md`、旧 `DEPLOYMENT_GUIDE.md`）的冲突处以 `src/config.py`、`Dockerfile`、`docker-compose.yml`、`nginx.conf`、`scripts/` 为准。
 
-## 一、端口与监听地址（必须一致）
+> 版本：v2.9.0　应用入口：Flask 三栏工作台 `src/specialist_web.py`　适用：Windows 10/11、macOS、Linux
+>
+> 阅读方式：**客户/交付** 读 `部署说明.md`；**运维** 从 §1 开始；管理员操作见 `管理员手册.md` 与 `RUN.md`。以下命令除注明外均在仓库根目录执行。
+
+---
+
+
+---
+
+## §0 一页版（客户视角）
+
+客户交付只需读 **`部署说明.md`**：环境要求、三种安装方式、关键配置、2 分钟自检、备份与升级、安全基线、常见问题，都在那一份里，5 分钟能装起来。
+
+本文（`DEPLOYMENT_GUIDE.md`）从 §1 起写运维细节：端口一致性、配置注入、WSGI 与日志、Docker/Nginx、备份恢复、排障。
+
+### 0.1 已知限制（务必随合同告知客户）
+
+- Docker/waitress 生产形态**本机未实测**，交付前需在目标环境复验。
+- 单机单用户/单口令，无账号体系与权限分级。
+- AI 增强需客户自备 API key 并自行承担数据出境合规责任。
+- 制度库中 COSO/IIA 整理稿的公开分发授权、部分二进制依赖许可待法务确认（见 `THIRD_PARTY_NOTICES.md`）。
+
+---
+
+## §1 端口与监听地址（必须一致）
+
+### 1.1 五处对照
 
 | 位置 | 值 |
 |---|---|
@@ -18,37 +40,42 @@
 
 改端口时以上几处都要改。**历史上这里散落着 5000 / 8501 / 9000 三个值，是部署失败的直接原因。**
 
-**HOST 安全约束（2.1.0 起强制）**：
+描述钉钉机器人、Streamlit 界面、5000 端口的旧部署文档已移至 `archives/旧文档/`，其涉及的代码在本仓库中已删除。
 
-1. 容器内必须 `HOST=0.0.0.0`，否则 nginx / 端口映射访问不到应用；
-2. 应用在"监听非回环地址但未设置 `WEB_AUTH_PASSWORD`"时会**拒绝启动**（退出码 2）。
-   这不是可以绕过的告警——默认 0.0.0.0 且无鉴权等于把案例库暴露给整个内网；
-3. 因此容器部署的必填组合是：`HOST=0.0.0.0` **+** `WEB_AUTH_PASSWORD=强口令`。
-   只想本机试用时可保留 `127.0.0.1`（此时不需要口令）。
+### 1.2 HOST 与容器
 
-## 二、配置注入：env_file 或 .env 挂载（二选一）
+容器内必须 `HOST=0.0.0.0`，否则 nginx / 端口映射访问不到应用；只想本机试用时可保留 `127.0.0.1`（此时不需要口令）。非回环监听的口令强制与拒绝启动（退出码 2）见 `部署说明.md` §六 第 1 条，本文不重复展开。
 
-`.env` 由 `src/config.py` 的 `bootstrap()` 在启动时自动加载，**不覆盖已存在的环境变量**
-（容器 `environment:` / `env_file:` 注入的值优先于文件内容）。两种注入方式择一即可：
+注意：`docker-compose.yml` 未在 `environment` 中固定 `HOST`，容器内实际值取自挂载的 `.env`；本仓库 `.env` 的实际取值未在本文核实〔待核〕，部署时请确认其为 `0.0.0.0`。
 
-**方式 A（当前仓库 compose 默认）——只读挂载**：
+---
+
+## §2 配置注入：env_file 或 .env 挂载（二选一）
+
+`.env` 由 `src/config.py` 的 `bootstrap()` 在启动时自动加载，**不覆盖已存在的环境变量**（容器 `environment:` / `env_file:` 注入的值优先于文件内容）。两种注入方式择一即可：
+
+### 2.1 方式 A（当前仓库 compose 默认）——只读挂载
+
+（片段，缩进对应 `services.app`）
 
 ```yaml
     volumes:
       - ./.env:/app/.env:ro          # 应用启动时自动读取 /app/.env
 ```
 
-**方式 B（等价）——compose 的 env_file**：
+### 2.2 方式 B（等价）——compose 的 env_file
 
 ```yaml
     env_file:
       - .env                         # Docker 把变量注入容器环境
 ```
 
-> 两种方式不要与镜像内的 `.env` 混用：`.dockerignore` 已排除 `.env`，镜像里本来就没有它。
-> 若同时写了 `env_file` 与 `environment`，同名变量以 `environment` 为准。
+### 2.3 注意与关键变量
 
-关键变量（完整清单与安全默认值见 `RUN.md` §6）：
+- 两种方式不要与镜像内的 `.env` 混用：`.dockerignore` 已排除 `.env`，镜像里本来就没有它。
+- 若同时写了 `env_file` 与 `environment`，同名变量以 `environment` 为准。
+- `.env` 不要进镜像层：`.dockerignore` / `.gitignore` 均已排除。注意 `.env` 头部若标注“由 meoo cloud pull-env 自动生成”，执行该命令会覆盖你的配置。
+- 完整清单与安全默认值见 `RUN.md` §6。
 
 ```bash
 HOST=0.0.0.0                 # 容器内必须 0.0.0.0；非回环必须配口令
@@ -59,7 +86,9 @@ LLM_ENABLED=0                # 默认关闭外部模型（材料不出本机）
 MAX_UPLOAD_MB=32             # 与 nginx client_max_body_size 32m 对齐
 ```
 
-## 三、WSGI 服务器与文件日志（2.2.0）
+---
+
+## §3 WSGI 服务器与文件日志
 
 ### 3.1 生产用 waitress（开发才用 Flask 内置服务器）
 
@@ -70,18 +99,13 @@ Flask 内置服务器单进程、无超时/连接数保护，**只用于开发�
 | `WSGI_SERVER` | `waitress` | `waitress` → 用 waitress；`flask` / `dev` / `development` → Flask 内置服务器；**其它非法值** → 打印 `[警告] 未知 WSGI_SERVER=xxx，回退 Flask 开发服务器` 后走 Flask。大小写不敏感 |
 | `WAITRESS_THREADS` | `4` | waitress 工作线程数（非法值/0 按 4 处理，负数按 1；仅 `WSGI_SERVER=waitress` 时生效） |
 
-- `Dockerfile` 已设 `ENV WSGI_SERVER=waitress` + `ENV WAITRESS_THREADS=4`；
-  `requirements.txt` 锁定 `waitress==3.0.2`；compose 的 `environment` 里也显式给了这两项。
-- 启动时若未安装 waitress → 打印
-  `[提示] 未安装 waitress（pip install waitress），回退 Flask 开发服务器。` 并**继续启动**
-  （不退出）；镜像内已安装，不受影响。
+- `Dockerfile` 已设 `ENV WSGI_SERVER=waitress` + `ENV WAITRESS_THREADS=4`；`requirements.txt` 锁定 `waitress==3.0.2`；compose 的 `environment` 里也显式给了这两项。
+- 启动时若未安装 waitress → 打印 `[提示] 未安装 waitress（pip install waitress），回退 Flask 开发服务器。` 并**继续启动**（不退出）；镜像内已安装，不受影响。
 - WSGI 入口也提供应用工厂 `src.specialist_web:create_app`，要换 gunicorn 等外部服务器时用它。
 
 ### 3.2 文件日志与轮转
 
-Web 入口调用 `src/utils/logger.py` 的 `setup_logging_from_env()`：同时输出 stdout 与
-UTF-8 轮转文件（`logs/app.log`），目录自动创建，幂等；**脚本入口默认只写 stdout**。
-完整说明见 `RUN.md` §7，默认值：
+Web 入口调用 `src/utils/logger.py` 的 `setup_logging_from_env()`：同时输出 stdout 与 UTF-8 轮转文件（`logs/app.log`），目录自动创建，幂等；**脚本入口默认只写 stdout**。完整说明见 `RUN.md` §7，默认值：
 
 ```bash
 LOG_LEVEL=INFO          # DEBUG/INFO/WARNING/ERROR/CRITICAL
@@ -95,24 +119,32 @@ LOG_TO_FILE=1           # 0 = 只输出 stdout
 - 容器内路径 `/app/logs/app.log`；compose 已把宿主 `./logs` 挂载到 `/app/logs`，容器重建不丢。
 - 默认轮转上限约 `10MB × (3+1) ≈ 40MB`，不需要 logrotate；写盘失败**静默回退 stdout**。
 - LLM 调用审计 `logs/llm_calls.jsonl` 是独立文件（默认开启、10MB 轮转），与 `app.log` 分开。
+- 备份时 `logs/` 与 `data/` 一起归档（见 §5.3）。
 
-> ⚠️ **未实测**：本机（2026-11-19 交付环境）**没有 Docker、也没有安装 waitress**，
-> 上述 waitress 承载请求、镜像构建、容器启动与健康检查均**未在本机验证**，
-> 只做了配置/文档的自洽核对。部署到真实机器后请按 §六 验证 `/healthz` 与
-> `docker compose ps`（healthy）。
+---
 
-## 四、本地单机部署
+## §4 Docker Compose + Nginx 部署
 
+### 4.1 准备配置
 
 ```bash
-# 1) 准备环境变量（.env 已在 .gitignore 中，不会被提交）
+# 准备环境变量（.env 已在 .gitignore 中，不会被提交）
 cp .env.example .env
 #    编辑 .env：至少确认 PORT=8501；容器部署设 HOST=0.0.0.0 + WEB_AUTH_PASSWORD
+```
 
-# 2) 构建并启动（app + nginx）
+### 4.2 构建并启动
+
+`docker compose up -d` 会同时启动 `app` 与 `nginx` 两个服务，无需额外参数；首次构建用：
+
+```bash
 docker compose up -d --build
+```
 
-# 3) 验证（/healthz 是公开路径，不需要登录）
+### 4.3 验证
+
+```bash
+# 验证（/healthz 是公开路径，不需要登录）
 curl -s http://127.0.0.1:8501/healthz
 # 期望：{"ok":true,"version":"2.9.0","persistence":"sqlite",
 #        "llm_enabled":false,"auth_enabled":true,"langgraph":true,...}
@@ -120,59 +152,40 @@ curl -s http://127.0.0.1:8501/api/status          # 启用登录后需先认证
 docker compose logs -f app
 ```
 
-- `upload:false` 表示文件上传解析不可用——通常是 `pdfplumber` / `openpyxl` 未装上，
-  或 `src/collectors/__init__.py` 导入了不存在的模块（该导入被 `try/except`
-  静默吞掉，务必看日志）。
-- `llm:false` / `llm_enabled:false` 只是未配置 key 或未开启 `LLM_ENABLED`，
-  确定性引擎照常工作，报告会披露"外部模型未调用、材料未出本机"。
-- 2.2.0 起应用日志同时写 stdout 与 `logs/app.log`（容器内 `/app/logs/app.log`，按大小轮转）；
-  `docker compose logs` 看的是 stdout，文件用于容器重建后的事后排查（见 §三）。
+- `upload:false` / `llm:false` / `llm_enabled:false` 的含义与处置见 §6.4。
+- 2.2.0 起应用日志同时写 stdout 与 `logs/app.log`（容器内 `/app/logs/app.log`，按大小轮转）；`docker compose logs` 看的是 stdout，文件用于容器重建后的事后排查（见 §3.2）。
+- 若按本机试用方式未设口令，`/healthz` 的 `auth_enabled` 为 `false`；容器对外部署按 `部署说明.md` §六 / §4.1 设口令后应为 `true`。
 
-## 五、带 Nginx 反代
+### 4.4 Nginx 反代
 
-`docker compose up -d` 会同时启动 `app` 与 `nginx` 两个服务，无需额外参数。
-
-Nginx 监听 80 并反代到 `app:8501`，上传上限 `client_max_body_size 32m`
-（不得小于 `MAX_UPLOAD_MB=32`；当前两边都是 32，改一处必须同步另一处，
-否则会出现"应用说没超限、nginx 先 413"的错位）。
+Nginx 监听 80 并反代到 `app:8501`，上传上限 `client_max_body_size 32m`（不得小于 `MAX_UPLOAD_MB=32`；当前两边都是 32，改一处必须同步另一处，否则会出现“应用说没超限、nginx 先 413”的错位）。
 
 生产建议：
 
-- TLS 终止在 nginx（或前置负载均衡），并且只暴露 80/443；
-- 不要把 8501 直接映射到公网；需要从宿主本机调试时可收紧为
-  `ports: ["127.0.0.1:8501:8501"]`，外部一律走 nginx；
-- 反代超时已设 `proxy_read_timeout 300s`，够 LLM 长任务；启用外部模型时再按需调大；
-- waitress 默认 `WAITRESS_THREADS=4`，与当前 nginx 超时够用；并发明显上升时再调大
-  （未做并发压测，调参前先测）。
+- TLS 终止在 nginx（或前置负载均衡），并且只暴露 80/443；当前仓库 `nginx.conf` 仅监听 80，未内置 TLS 配置，对外部署需自行在前置 LB 或 nginx 增加 443/TLS。
+- 不要把 8501 直接映射到公网；需要从宿主本机调试时可收紧为 `ports: ["127.0.0.1:8501:8501"]`，外部一律走 nginx。
+- 反代超时已设 `proxy_read_timeout 300s`，够 LLM 长任务；启用外部模型时再按需调大。
+- waitress 默认 `WAITRESS_THREADS=4`，与当前 nginx 超时够用；并发明显上升时再调大（未做并发压测，调参前先测）。
+- `client_max_body_size 32m` 与 `MAX_UPLOAD_MB=32` 当前等值；含 multipart 开销的 32MB 边界文件是否会被 nginx 先返回 413，未实测〔待核〕。
 
-## 六、健康检查与排障
+### 4.5 生产注意事项
 
-| 端点 | 是否需登录 | 用途 |
-|---|---|---|
-| `GET /healthz` | 否（公开） | 容器健康检查：`ok` / `version` / `persistence` / `llm_enabled` / `auth_enabled` / `langgraph` / `uptime_s` |
-| `GET /api/status` | 启用登录后需要 | 运行状态：`langgraph` / `upload` / `llm` / `llm_available` / `persistence` / `version` / `max_upload_mb` |
+1. **口令自测**：对外部署前先自测“不带 cookie 调 `/api/status` 返回 401”（前提是已按 `部署说明.md` §六 设置 `WEB_AUTH_PASSWORD`）。
+2. **无外网/无 Key 也能跑**：确定性引擎不依赖 LLM，可先部署再补 Key；补 Key 后仍需 `LLM_ENABLED=1` 才会真正调用，并请先确认数据出境授权。
+3. **换模型后**请重跑 `python scripts/llm_live_check.py` 做越权校验。
+4. **其余生产项见对应章节**：`.env` 不进镜像见 §2.3；生产 WSGI 见 §3.1；日志轮转见 §3.2；升级流程见 §5.5。
 
-`Dockerfile`（`HEALTHCHECK`）与 `docker-compose.yml`（`app.healthcheck`）**均已内置**健康检查，
-探的是公开的 `/healthz`，不需要登录、不依赖 curl（用镜像内 python）。
-`docker compose ps` 的 STATUS 列应显示 `healthy`（启动后约 10–20s 进入）。
-等价的 compose 片段如下（供自定义时参考）：
+### 4.6 本机未实测声明
 
-```yaml
-    healthcheck:
-      test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/healthz', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-```
+> ⚠️ **本机未实测声明（2026-11-19）**：当前交付环境**没有 Docker，也没有安装 waitress**，本指南中「`docker build` / `docker compose up` / nginx 反代 / waitress 实际承载请求 / `HEALTHCHECK` 生效」均为按配置推导，**未在本机真实执行**。请在有 Docker 的机器上按 §4.2/§6.2 复验：`docker compose up -d --build` → `docker compose ps`（healthy）→ `curl /healthz` → 查看 `logs/app.log` 是否生成。
 
-排障顺序：`/healthz` → `docker compose ps`（healthy?）→ `logs/app.log`
-（应用日志，2.2.0 起落盘轮转）→ `docker compose logs --tail=200 app`。
+---
 
-## 七、数据与备份位置
+## §5 数据、备份与升级
 
-所有运行期数据都在宿主挂载目录里（容器重建不丢）：
+### 5.1 数据位置
+
+所有运行期数据都在宿主挂载目录里（容器重建不丢）；`data/`、`output/`、`logs/` 均已由 compose 挂载到宿主，需持久化：
 
 | 路径 | 内容 | 是否必须备份 |
 |---|---|---|
@@ -185,7 +198,36 @@ Nginx 监听 80 并反代到 `app:8501`，上传上限 `client_max_body_size 32m
 | `output/` | 演示/导出产物 | 可选 |
 | `.env` | 配置与密钥 | 单独安全备份，**勿入库/入镜像** |
 
-备份（SQLite 必须停写后再复制，否则可能拿到半截事务）：
+### 5.2 应用层备份：`admin.py`（在线，推荐日常）
+
+```bash
+python scripts/admin.py backup --out 备份目录
+```
+
+`backup` 打包：`data/specialist.db`（SQLite 在线快照）、`data/hitl_runs.json`、`data/evidence/**`、`.env.example`、`manifest.json`；**不打包** `.env`、`data/hitl_checkpoints.sqlite`（可重建）、`logs/`（可再生）。因此它适合日常数据备份，不替代 §5.3 的整包备份。
+
+恢复（`restore` 默认目标是仓库根目录，因目录已存在，只给 `--yes` 会被拒绝；必须指定 `--target <空目录>` 或加 `--force`）：
+
+```bash
+# 只校验 manifest 并列出将恢复的文件（不写盘）
+python scripts/admin.py restore <zip> --target <空目录>
+# 确认写盘
+python scripts/admin.py restore <zip> --target <空目录> --yes
+# 恢复到仓库根目录（覆盖已存在目录，必须显式 --force）
+python scripts/admin.py restore <zip> --target . --force --yes
+```
+
+清理与压缩（破坏性操作不加 `--yes` 时一律只演练）：
+
+```bash
+python scripts/admin.py cleanup --days 180 --yes
+python scripts/admin.py orphans --yes
+python scripts/admin.py vacuum --yes
+```
+
+### 5.3 文件级整包备份（含日志与 HITL checkpoint）
+
+`admin.py backup` 不含日志与 HITL checkpoint；需要整包时，SQLite 必须停写后再复制，否则可能拿到半截事务。
 
 ```bash
 docker compose stop app
@@ -201,34 +243,53 @@ Compress-Archive -Path data,logs,output -DestinationPath "backup-$(Get-Date -For
 docker compose start app
 ```
 
-恢复：停容器 → 解包覆盖 `data/` / `logs/` → 启动 → `curl /healthz` 确认
-`version` 与 `persistence` 符合预期。
+### 5.4 恢复
 
-> 注意：`data/specialist.db` 与 `data/hitl_checkpoints.sqlite` 目前只增不减，
-> 长期运行要定期归档/清理（见 `BACKLOG.md` 的容量治理条目）。
+停容器 → 解包覆盖 `data/` / `logs/` → 启动 → `curl /healthz` 确认 `version` 与 `persistence` 符合预期。恢复前先按 §5.2 或 §5.3 备份当前数据。
 
-## 八、生产注意事项
+### 5.5 升级与容量治理
 
-1. **`.env` 不要进镜像层**：`.dockerignore` / `.gitignore` 均已排除；通过 §二 的
-   `env_file` 或只读挂载注入。注意 `.env` 头部若标注"由 meoo cloud pull-env 自动生成"，
-   执行该命令会覆盖你的配置。
-2. **目录挂载**：`data/`（案例库 + 证据 + HITL 检查点）、`output/`、`logs/` 需持久化，
-   已在 compose 中配置。
-3. **HOST / 口令**：见 §一；对外部署前先自测"不带 cookie 调 `/api/status` 返回 401"。
-4. **无外网/无 Key 也能跑**：确定性引擎不依赖 LLM，可先部署再补 Key；补 Key 后仍需
-   `LLM_ENABLED=1` 才会真正调用，并请先确认数据出境授权。
-5. **换模型后**请重跑 `python scripts/llm_live_check.py` 做越权校验。
-6. **升级流程**：备份 `data/` → 更新代码 → `docker compose up -d --build` →
-   `curl /healthz` 核对 `version` → 有 Python 环境时跑 `python scripts/g0_check.py`。
-7. **生产 WSGI**：默认 `WSGI_SERVER=waitress`（线程 `WAITRESS_THREADS=4`）；需要更高并发或
-   多实例时，可用 `src.specialist_web:create_app` 交给 gunicorn 等外部服务器。注意 SQLite
-   是单写者，多进程共享同一 `data/specialist.db` 的并发行为**未验证**。
-8. **日志轮转**：`logs/app.log` 默认约 40MB 封顶（10MB × 4），`logs/llm_calls.jsonl`
-   独立 10MB 轮转；备份时 `logs/` 与 `data/` 一起归档（与上表一致）。
+- **源码/便携包升级**：停服 → 备份 → 替换代码 → `pip install -r requirements.txt` → 启动 → 跑 `部署说明.md` §四 自检。
+- **Docker 升级**：备份 `data/` → 更新代码 → `docker compose up -d --build` → `curl /healthz` 核对 `version` → 有 Python 环境时跑 `python scripts/g0_check.py`。
+- **容量**：未执行 `vacuum` 时，`data/specialist.db` 与 `data/hitl_checkpoints.sqlite` 的库文件通常只增不减；`cleanup` 删除旧案例后需 `vacuum` 回收空间。长期运行要定期归档/清理（见 `BACKLOG.md` 的容量治理条目）。
 
-> ⚠️ **本机未实测声明（2026-11-19）**：当前交付环境**没有 Docker，也没有安装 waitress**，
-> 本指南中「`docker build` / `docker compose up` / nginx 反代 / waitress 实际承载请求 /
-> `HEALTHCHECK` 生效」均为按配置推导，**未在本机真实执行**。请在有 Docker 的机器上按
-> §四/§六 复验：`docker compose up -d --build` → `docker compose ps`（healthy）→
-> `curl /healthz` → 查看 `logs/app.log` 是否生成。
+---
 
+## §6 健康检查、常见问题与排障
+
+### 6.1 健康检查端点
+
+| 端点 | 是否需登录 | 用途 |
+|---|---|---|
+| `GET /healthz` | 否（公开） | 容器健康检查：`ok` / `version` / `persistence` / `llm_enabled` / `auth_enabled` / `langgraph` / `uptime_s` |
+| `GET /api/status` | 启用登录后需要 | 运行状态：`langgraph` / `upload` / `llm` / `llm_available` / `persistence` / `version` / `max_upload_mb` |
+
+### 6.2 内置健康检查
+
+`Dockerfile`（`HEALTHCHECK`）与 `docker-compose.yml`（`app.healthcheck`）**均已内置**健康检查，探的是公开的 `/healthz`，不需要登录、不依赖 curl（用镜像内 python）。`docker compose ps` 的 STATUS 列应显示 `healthy`（启动后约 10–20s 进入）。等价的 compose 片段如下（供自定义时参考）：
+
+```yaml
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+```
+
+### 6.3 排障顺序
+
+`/healthz` → `docker compose ps`（healthy?）→ `logs/app.log`（应用日志，2.2.0 起落盘轮转）→ `docker compose logs --tail=200 app`。
+
+### 6.4 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 打不开 8501 | 确认进程存活、端口未被占用；看 `logs/app.log` |
+| 提示未安装 waitress | 生产建议 `pip install waitress`；未装会自动回退 Flask |
+| 外部模型不生效 | 确认 `.env` 的 `LLM_ENABLED=1` 与 key，并重启；页面勾选“允许调用外部大模型” |
+| 登录后 401/403 | 未登录或 CSRF token 过期，刷新页面重新登录 |
+| 数据恢复后案例数不对 | 恢复前先 `backup`；用 `admin.py restore`（不加 `--yes` 即为演练）校验 manifest 后再落盘 |
+| `/healthz` 里 `upload:false` | 通常是 `pdfplumber` / `openpyxl` 未装上，或 `src/collectors/__init__.py` 导入了不存在的模块（该导入被 `try/except` 静默吞掉，务必看日志） |
+| `llm:false` / `llm_enabled:false` | 只是未配置 key 或未开启 `LLM_ENABLED`；确定性引擎照常工作，报告会披露“外部模型未调用、材料未出本机” |

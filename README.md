@@ -102,11 +102,23 @@ tests/                  798 项测试 + 语料 + 基线
 
 ## 六、文档
 
-- `RUN.md` —— 架构、运行方式、API
+**开发/评审**
+
+- `架构说明.md` —— 唯一架构文档（替代此前的 ARCHITECTURE.md / ARCHITECTURE_OVERVIEW.md / 设计基线.md）
+- `RUN.md` —— 运行方式与 API、关键不变式
 - `ACCEPTANCE.md` —— 验收标准与当前评分
 - `BACKLOG.md` —— 剩余技术债
+- `RETROSPECTIVE.md` —— 项目复盘（v1.0 时期两份复盘的合并稿）
+
+**使用/交付**
+
+- `使用说明.md` —— 快速上手（安装、配置、三条硬性约束）
+- `用户手册.md` —— 完整操作手册（四步向导、HITL、结果区）
+- `管理员手册.md` / `FAQ.md` —— 运维与常见问题
+- `部署说明.md` —— 客户一页版部署（5 分钟装起来）
+- `DEPLOYMENT_GUIDE.md` —— 运维部署细节（Docker/Nginx/备份/排障）
 - `EXPORT_GUIDE.md` —— 报告导出（Word 等）
-- `DEPLOYMENT_GUIDE.md` —— 部署
+- `验收单.md` / `真实案例试跑记录.md` —— 交付验收证据
 
 ## 七、适用与不适用场景
 
