@@ -26,7 +26,7 @@ from src.guardrails.schemas import validate_output
 # 样例：正常企业资料（公司名/跨境材料/普通访谈）——必须放行
 # ---------------------------------------------------------------------------
 NORMAL_CASE = {
-    "company": "星海跨境贸易（深圳）有限公司",
+    "company": "示例贸易（深圳）有限公司",
     "business_type": "跨境-Temu半托管合规",
     "as_of": "2026-11-20",
     "main_business": "通过 Temu/Amazon 向欧美销售家居用品",
@@ -94,7 +94,7 @@ class TestScreenCaseInputsNormal(unittest.TestCase):
     def test_02_单独公司名不误判(self):
         # 公司名没有内控关键词，refusal 的 OUT_OF_DOMAIN 会误报——apply 必须加闸
         self.assertIsNone(A.screen_case_inputs(
-            {"company": "星海跨境贸易（深圳）有限公司"}))
+            {"company": "示例贸易（深圳）有限公司"}))
 
     def test_03_部门列表与流程描述不误判(self):
         self.assertIsNone(A.screen_case_inputs({

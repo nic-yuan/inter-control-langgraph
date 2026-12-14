@@ -9,7 +9,7 @@ const interview = new Document({
   sections: [{
     children: [
       new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun("内控专项检查访谈记录")] }),
-      new Paragraph({ children: [new TextRun("被检查单位：星海跨境贸易（深圳）有限公司")] }),
+      new Paragraph({ children: [new TextRun("被检查单位：示例贸易（深圳）有限公司")] }),
       new Paragraph({ children: [new TextRun("访谈日期：2026-07-10")] }),
       new Paragraph({ children: [new TextRun("访谈对象：陈建国（总经理）、李芳（财务负责人）、王强（采购经理）")] }),
       new Paragraph({ children: [new TextRun("")] }),
@@ -61,7 +61,7 @@ Packer.toBuffer(interview).then(buf => {
 
 // ===== 现有制度文件 .txt =====
 const policyText = `
-星海跨境贸易（深圳）有限公司
+示例贸易（深圳）有限公司
 内部管理规定（2025年3月版 试行）
 
 一、采购管理
@@ -94,7 +94,7 @@ console.log("Created existing_policy.txt");
 
 // ===== 组织架构说明 .txt =====
 const orgText = `
-星海跨境贸易（深圳）有限公司 组织架构
+示例贸易（深圳）有限公司 组织架构
 
 总经理（陈建国）
 ├── 采购部（王强，3人）

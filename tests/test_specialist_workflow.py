@@ -1,4 +1,4 @@
-"""
+﻿"""
 内控专项检查 Agent · 验收测试套件（unittest，标准库即可运行）
 
 覆盖：
@@ -31,7 +31,7 @@ from src.ic_specialist.director import run_specialist_check
 
 
 SCRATCH_CASE = {
-    "company": "星海跨境（深圳）有限公司",
+    "company": "示例贸易（深圳）有限公司",
     "business_type": "跨境-Temu半托管合规",
     "platforms": ["Temu"], "markets": ["美国", "欧盟"],
     "has_existing_system": False,

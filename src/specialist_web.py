@@ -1526,7 +1526,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #f59e0b;outline-offset:2p
     </div>
     <div class="wizard-step" data-w="1">
     <h3>第一层：基础信息 <button type="button" class="small secondary" style="float:right;margin-top:0" onclick="clearDraft()">清空草稿</button></h3>
-    <label>公司名称 *</label><input id="company" value="星海跨境贸易（深圳）有限公司">
+    <label>公司名称 *</label><input id="company" value="示例贸易（深圳）有限公司">
     <label>主营业务</label><input id="main_business" value="通过 Temu/Amazon 向欧美销售家居用品">
     <label>业务类型 *</label>
     <div style="display:flex;gap:6px">
