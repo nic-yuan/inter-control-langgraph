@@ -39,6 +39,7 @@ def export_to_word(
     *,
     include_cover: bool = True,
     titles: Optional[Dict[str, str]] = None,
+    interview_guide: Optional[str] = None,
 ) -> bytes:
     """
     将 12 类输出文档导出为一份 .docx 文件。
@@ -53,6 +54,8 @@ def export_to_word(
         titles: 可选的 {doc_key: 章节标题} 覆盖，同时决定渲染哪些章节及其顺序。
             默认 None = 使用内置 13 章标题（整份报告）；单篇导出用它只渲染
             指定一篇，并支持内置映射里没有的产出物（如 quality 质量评分）。
+        interview_guide: 可选的《内控访谈作业指导》全文（附录）。仅整份报告
+            且传了内容时才追加，单篇导出不受影响。
 
     Returns:
         .docx 文件 bytes
@@ -84,6 +87,24 @@ def export_to_word(
         h = doc.add_heading(title, level=1)
         h.alignment = WD_ALIGN_PARAGRAPH.LEFT
         _add_markdown_content(doc, content)
+
+    # 附录：内控访谈作业指导（只跟整份报告走，单篇导出不加）
+    if include_cover and interview_guide and interview_guide.strip():
+        doc.add_page_break()
+        heading = doc.add_heading("附录：内控访谈作业指导", level=1)
+        heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        lead = doc.add_paragraph("访谈不是结论来源，是线索来源。以下为访谈作业的统一口径，供现场执行与底稿引用。")
+        lead.runs[0].font.size = Pt(10)
+        for line in interview_guide.strip().splitlines():
+            text = line.rstrip()
+            if not text:
+                continue
+            para = doc.add_paragraph()
+            run = para.add_run(text)
+            run.font.name = "宋体"
+            run.font.size = Pt(9.5)
+            para.paragraph_format.space_after = Pt(2)
+            para.paragraph_format.line_spacing = 1.25
 
     buf = io.BytesIO()
     doc.save(buf)

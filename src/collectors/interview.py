@@ -4,6 +4,7 @@
 提供：
 - 生成访谈提纲（基于 COSO 五要素 + 公司信息）
 - 分析访谈记录（上传的问答文本 → 控制发现）
+- 提供访谈作业指导（怎么问、问谁、怎么记，见 get_technique_guide）
 """
 
 from typing import Dict, List, Any, Optional
@@ -12,9 +13,20 @@ from src.llm.deepseek_client import (
     generate_interview_outline,
     analyze_interview_records,
 )
+from src.knowledge import get_interview_technique_guide
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def get_technique_guide() -> str:
+    """返回内控访谈作业指导全文。
+
+    供访谈提纲生成、底稿导出、报告附录等环节引用，作为"访谈方法"的权威说明。
+    内容涵盖：访谈证据定位、访谈前准备、按对象分关注点、提问技术、
+    可信度信号识别、记录规范、常见误区。
+    """
+    return get_interview_technique_guide()
 
 
 def build_outline(company_info: Dict[str, Any]) -> Dict[str, Any]:

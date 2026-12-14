@@ -66,6 +66,25 @@ def _get_interview_modules():
         return None, None, None
 
 
+def _get_technique_guide() -> str:
+    """访谈作业指导全文（静态知识，不依赖 LLM，也不受 LLM 开关限制）。
+
+    注意：这里直接从 `src.knowledge` 取，**不走 `src.collectors.interview`**。
+    后者顶部 import 了 LLM 客户端（openai），在未装 LLM 依赖的环境里会整体导入失败，
+    导致一份纯静态的作业指导拿不到——现场访谈要能随时翻，不能被这种依赖拖死。
+    """
+    try:
+        import importlib
+        kb = importlib.import_module("src.knowledge")
+        return kb.get_interview_technique_guide() or ""
+    except Exception as exc:  # noqa: BLE001 - 缺文档不该让整个接口 500
+        try:
+            logger.warning("访谈作业指导不可用：%s", exc)
+        except Exception:
+            pass
+        return ""
+
+
 _LLM_AVAILABLE_WEB = None
 
 
@@ -926,9 +945,22 @@ def api_interview_outline():
     try:
         build_outline_fn, _, _ = _get_interview_modules()
         outline = build_outline_fn(info)
-        return jsonify({"outline": outline})
+        return jsonify({"outline": outline, "technique_guide": _get_technique_guide()})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/interview/guide")
+def api_interview_guide():
+    """访谈作业指导：怎么问、问谁、怎么记。
+
+    纯静态知识，不调用外部模型，因此**不受 LLM_ENABLED 开关限制**——
+    现场访谈时要能随时翻，不该被"外部模型未启用"挡住。
+    """
+    guide = _get_technique_guide()
+    if not guide:
+        return jsonify({"error": "访谈作业指导不可用"}), 503
+    return jsonify({"title": "内控访谈作业指导", "guide": guide})
 
 
 @app.route("/api/interview/analyze", methods=["POST"])
@@ -1073,7 +1105,8 @@ def api_export(case_id):
                                    or result.get("use_llm"))
     fmt = request.args.get("format", "word")
     if fmt == "word":
-        docx_bytes = export_to_word(docs, summary, company)
+        docx_bytes = export_to_word(docs, summary, company,
+                                    interview_guide=_get_technique_guide())
         return send_file(
             io.BytesIO(docx_bytes),
             mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -2703,6 +2736,77 @@ if(!restoreDraft())updateCounters();
 document.addEventListener("input",e=>{if(e.target&&e.target.closest&&e.target.closest(".col.left"))scheduleDraft();});
 document.addEventListener("change",e=>{if(e.target&&e.target.closest&&e.target.closest(".col.left"))scheduleDraft();});
 window.addEventListener("beforeunload",e=>{if(_draftDirty){e.preventDefault();e.returnValue="";}});
+</script>
+<!-- 访谈作业指导：静态知识，不经 LLM、不受 LLM 开关限制 —— 现场访谈时可随时翻 -->
+<div id="zyGuideFab" title="访谈作业指导（怎么问、问谁、怎么记）">📖 访谈指导</div>
+<div id="zyGuideMask" hidden>
+  <div id="zyGuideBox" role="dialog" aria-modal="true" aria-labelledby="zyGuideTitle">
+    <div class="zyg-head">
+      <span id="zyGuideTitle">内控访谈作业指导</span>
+      <button id="zyGuideClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="zyg-note">访谈不是结论来源，是线索来源。证据效力：制度原文／系统留痕／原始单据 &gt; 访谈陈述。</div>
+    <pre id="zyGuidePre">加载中…</pre>
+    <div class="zyg-foot">
+      <button id="zyGuideCopy" type="button">复制全文</button>
+      <span class="zyg-hint">该内容为静态知识，不调用外部模型</span>
+    </div>
+  </div>
+</div>
+<style>
+  #zyGuideFab{position:fixed;right:18px;bottom:18px;z-index:9998;cursor:pointer;
+    background:#1d6b4a;color:#fff;border-radius:999px;padding:10px 16px;font-size:13px;
+    box-shadow:0 6px 18px rgba(0,0,0,.18);user-select:none}
+  #zyGuideFab:hover{background:#175a3e}
+  #zyGuideMask{position:fixed;inset:0;z-index:9999;background:rgba(20,17,14,.45);
+    display:flex;align-items:center;justify-content:center;padding:24px}
+  /* 关键：作者样式的 display:flex 会覆盖 hidden 属性的 display:none，
+     不加这条遮罩会一直盖住页面并吞掉点击 */
+  #zyGuideMask[hidden]{display:none !important}
+  #zyGuideBox{background:#fbfaf6;border:1px solid #d8ddd6;border-radius:10px;
+    width:min(900px,96vw);max-height:86vh;display:flex;flex-direction:column;overflow:hidden}
+  .zyg-head{display:flex;align-items:center;justify-content:space-between;
+    padding:14px 18px;border-bottom:1px solid #e3dccf;font-weight:600;color:#1d6b4a}
+  #zyGuideClose{border:none;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#8c8478}
+  .zyg-note{padding:12px 18px 0;font-size:13px;color:#5c554c;line-height:1.7}
+  #zyGuidePre{margin:12px 18px;padding:14px 16px;background:#fff;border:1px solid #e8e2d6;
+    border-radius:8px;overflow:auto;flex:1;font-family:ui-monospace,Consolas,"Courier New",monospace;
+    font-size:12.5px;line-height:1.75;white-space:pre-wrap;color:#2a2723}
+  .zyg-foot{display:flex;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid #e3dccf}
+  #zyGuideCopy{padding:6px 14px;border:1px solid #1d6b4a;background:#fff;color:#1d6b4a;
+    border-radius:6px;cursor:pointer;font-size:13px}
+  #zyGuideCopy:hover{background:#f1f7f3}
+  .zyg-hint{font-size:12px;color:#8c8478}
+</style>
+<script>
+(function(){
+  var fab=document.getElementById('zyGuideFab');
+  var mask=document.getElementById('zyGuideMask');
+  var pre=document.getElementById('zyGuidePre');
+  var closeBtn=document.getElementById('zyGuideClose');
+  var copyBtn=document.getElementById('zyGuideCopy');
+  var loaded=false;
+  function open(){
+    mask.hidden=false;
+    if(loaded) return;
+    loaded=true;
+    fetch('/api/interview/guide',{headers:{'Accept':'application/json'}})
+      .then(function(r){return r.ok?r.json():Promise.reject(r.status);})
+      .then(function(d){pre.textContent=d.guide||'（空）';})
+      .catch(function(){loaded=false;
+        pre.textContent='加载失败。该内容不依赖外部模型，若持续失败请查看服务日志（GET /api/interview/guide）。';});
+  }
+  function close(){mask.hidden=true;}
+  fab.addEventListener('click',open);
+  closeBtn.addEventListener('click',close);
+  mask.addEventListener('click',function(e){if(e.target===mask)close();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!mask.hidden)close();});
+  copyBtn.addEventListener('click',function(){
+    var t=pre.textContent||'';
+    if(navigator.clipboard&&t){navigator.clipboard.writeText(t).then(function(){
+      copyBtn.textContent='已复制';setTimeout(function(){copyBtn.textContent='复制全文';},1200);});}
+  });
+})();
 </script>
 </body></html>"""
 

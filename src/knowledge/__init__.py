@@ -15,6 +15,7 @@
 11. SOX 404 财务报告内部控制（ICFR）评估框架
 12. IT 通用控制（ITGC）四大领域 + COBIT 2019
 13. 反舞弊专项审计框架（50条红旗信号 + ACFE分类树 + 调查程序）
+14. 内控访谈作业指导（访谈定位/准备/按对象关注点/提问技术/记录规范/误区）
 
 知识检索：KnowledgeRetriever 按类别+标签精准提取 / 按工作流步骤映射
 """
@@ -46,6 +47,8 @@ from .base import (
     get_risk_assessment_guide,
     get_control_activities_guide,
     get_defect_grading_knowledge,
+    get_interview_technique_guide,
+    INTERVIEW_TECHNIQUE_GUIDE,
     get_risk_clauses_for_business_type,
     get_regulations_for_business_type,
     # W1 合并：制度库（19 份）及其简报
@@ -105,6 +108,8 @@ __all__ = [
     'get_risk_assessment_guide',
     'get_control_activities_guide',
     'get_defect_grading_knowledge',
+    'get_interview_technique_guide',
+    'INTERVIEW_TECHNIQUE_GUIDE',
     'get_risk_clauses_for_business_type',
     'get_regulations_for_business_type',
     # 制度库（W1 合并）
