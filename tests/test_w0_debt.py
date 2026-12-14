@@ -159,9 +159,33 @@ class TestW0R2HitlWebApi(unittest.TestCase):
 
 
 class TestW0R3PolicyFreshness(unittest.TestCase):
-    def test_no_stale_warning(self):
-        notice = freshness_notice()
+    """新鲜度告警的判据是『距最后核对日 > POLICY_STALE_DAYS』。
+
+    原测试直接断言「不出现未人工核对」，用的是墙钟——写于 2026-10-13，
+    到 2026-12-14 就必然失败。这里改成注入核对日期，测逻辑而不是测今天几号。
+    """
+
+    def _with_reviewed(self, reviewed: str):
+        import src.policy_radar as pr
+
+        old = pr.LAST_REVIEWED
+        pr.LAST_REVIEWED = reviewed
+        try:
+            return pr.freshness_notice()
+        finally:
+            pr.LAST_REVIEWED = old
+
+    def test_fresh_policy_has_no_stale_warning(self):
+        notice = self._with_reviewed(date.today().isoformat())
         self.assertNotIn("未人工核对", notice)
+
+    def test_stale_policy_warns(self):
+        from datetime import timedelta
+
+        reviewed = (date.today() - timedelta(days=100)).isoformat()
+        notice = self._with_reviewed(reviewed)
+        self.assertIn("未人工核对", notice)
+        self.assertIn(reviewed, notice)
 
     def test_alerts_carry_verification_flag(self):
         alerts = match_policy_alerts({"industry": "跨境",
