@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>内控专项检查智能体 · 产品展示</title>
+<meta name="description" content="确定性优先的内控专项检查智能体：不接大模型也能跑通，每条结论可回溯到制度原文与证据。">
+<meta property="og:title" content="内控专项检查智能体">
+<meta property="og:description" content="立项到报告九个步骤，确定性主干负责算，AI 只负责把结果说清楚。">
+<meta property="og:type" content="article">
+<style>
+/* 基础 tokens（与 editorial.css 兼容，作为兜底） */
+:root{
+  --bg:#fbf9f4; --card:#fffdf9; --card2:#f7f3ea;
+  --text:#1a1714; --muted:#5c554c; --sub:#8c8478;
+  --line:#e3dccf; --line2:#efe9dd;
+  --brand:#9a3412; --brand-soft:#f8ede5; --brand-line:#e6cebf;
+  --cheap:#3f6a3c; --dear:#9a3412;
+  --warn:#92600a; --warn-soft:#fbf3e2; --warn-line:#e8d5ab;
+  --radius:0px;
+  --serif:Georgia,"Times New Roman","Songti SC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Courier New",monospace;
+}
+html[data-theme="dark"]{
+  --bg:#14110e; --card:#1a1613; --card2:#201b17;
+  --text:#ece5dc; --muted:#a89d90; --sub:#7d7367;
+  --line:#332b24; --line2:#271f1a;
+  --brand:#e08b5c; --brand-soft:#2a1a12; --brand-line:#4a2c1c;
+  --cheap:#7ba86f; --dear:#e08b5c;
+  --warn:#e0b35c; --warn-soft:#2a2114; --warn-line:#4a3a17;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:var(--sans); background:var(--bg); color:var(--text);
+  line-height:1.72; -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+/* header */
+header{background:var(--bg);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:50}
+.hd{display:flex;align-items:center;justify-content:space-between;height:56px;gap:14px}
+.logo{display:flex;align-items:center;gap:10px;min-width:0}
+.mark{
+  width:30px;height:30px;border:1px solid var(--brand-line);color:var(--brand);
+  display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0;
+  font-family:var(--serif);
+}
+.logo h1{font-family:var(--serif);font-size:16px;font-weight:500;letter-spacing:-.2px;white-space:nowrap}
+.logo p{font-size:11px;color:var(--sub);white-space:nowrap}
+.hd-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.stamp{font-size:11.5px;color:var(--sub);text-align:right;line-height:1.35}
+.icon-btn{
+  width:32px;height:32px;border:1px solid var(--line);background:transparent;color:var(--muted);
+  cursor:pointer;font-size:14px;line-height:1;
+}
+.icon-btn:hover{color:var(--text);border-color:var(--sub)}
+
+/* hero */
+.hero{padding:34px 0 26px;border-bottom:1px solid var(--line)}
+.tagline{
+  display:inline-block;font-size:10.5px;letter-spacing:.08em;color:var(--brand);
+  border:1px solid var(--brand-line);padding:2px 8px;margin-bottom:14px;
+}
+.hero h2{
+  font-family:var(--serif);font-size:32px;font-weight:500;line-height:1.3;
+  letter-spacing:-.4px;max-width:22ch;
+}
+.hero h2 em{font-style:italic;color:var(--brand)}
+.hero .lead{font-size:14px;color:var(--muted);margin-top:14px;max-width:60ch}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:24px;border-top:1px solid var(--line)}
+.kpi{padding:13px 0 0}
+.kpi+.kpi{border-left:1px solid var(--line);padding-left:18px}
+.kpi .k{font-size:10.5px;color:var(--sub);letter-spacing:.05em}
+.kpi .v{font-family:var(--serif);font-size:26px;font-weight:500;letter-spacing:-.5px;line-height:1.25}
+.kpi .s{font-size:10.5px;color:var(--sub)}
+
+/* layout */
+.layout{display:grid;grid-template-columns:224px minmax(0,1fr);gap:46px;padding:32px 0 10px}
+nav.toc{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 100px);overflow:auto;padding-bottom:20px}
+nav.toc .t{font-size:10.5px;color:var(--sub);letter-spacing:.07em;margin-bottom:9px}
+nav.toc a{
+  display:block;font-size:12.5px;color:var(--muted);text-decoration:none;
+  padding:3px 0 3px 10px;border-left:1px solid var(--line2);line-height:1.5;
+}
+nav.toc a:hover{color:var(--brand);border-left-color:var(--brand)}
+nav.toc a.lv3{padding-left:22px;font-size:12px;color:var(--sub)}
+nav.toc a.on{color:var(--brand);border-left-color:var(--brand);font-weight:600}
+
+/* article */
+article{min-width:0;padding-bottom:40px}
+article h1{display:none}
+article h2{
+  font-family:var(--serif);font-size:22px;font-weight:500;letter-spacing:-.2px;
+  margin:38px 0 12px;padding-top:14px;border-top:1px solid var(--line);
+}
+article h2:first-child{margin-top:0;padding-top:0;border-top:none}
+article h3{font-size:15px;font-weight:650;margin:24px 0 8px;letter-spacing:-.1px}
+article h4{font-size:13.5px;font-weight:650;margin:18px 0 6px;color:var(--muted)}
+article p{margin:11px 0;font-size:14px}
+article strong{font-weight:650}
+article em{font-style:italic}
+article a{color:var(--brand);text-decoration:none;border-bottom:1px solid var(--brand-line)}
+article a:hover{border-bottom-color:var(--brand)}
+article ul,article ol{margin:11px 0 11px 22px;font-size:14px}
+article li{margin:4px 0}
+article blockquote{
+  margin:14px 0;padding:10px 16px;border-left:3px solid var(--brand-line);
+  background:var(--card2);color:var(--muted);font-size:13.5px;
+}
+article blockquote p{margin:0}
+article code{
+  font-family:var(--mono);font-size:12.5px;background:var(--card2);
+  padding:1px 5px;border:1px solid var(--line2);
+}
+article pre{
+  background:var(--card2);border:1px solid var(--line2);padding:12px 14px;
+  overflow:auto;margin:14px 0;
+}
+article pre code{border:none;background:none;padding:0;font-size:12.5px;line-height:1.7}
+article hr{border:none;border-top:1px solid var(--line);margin:26px 0}
+article table{
+  width:100%;border-collapse:collapse;margin:16px 0;font-size:12.5px;
+  display:block;overflow-x:auto;white-space:nowrap;
+}
+article thead th{
+  text-align:left;font-weight:650;color:var(--muted);font-size:11px;
+  letter-spacing:.03em;border-bottom:1px solid var(--text);padding:7px 12px 7px 0;
+}
+article tbody td{border-bottom:1px solid var(--line2);padding:7px 12px 7px 0;vertical-align:top}
+article tbody tr:hover{background:var(--card2)}
+
+/* footer */
+.foot{margin-top:40px;padding:18px 0 30px;border-top:1px solid var(--line);font-size:11.5px;color:var(--sub);line-height:1.8}
+.foot b{color:var(--muted);font-weight:600}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr;gap:0}
+  nav.toc{position:static;max-height:none;border-bottom:1px solid var(--line);margin-bottom:18px}
+  nav.toc .t{margin-top:4px}
+  .hero h2{font-size:24px}
+  .kpis{grid-template-columns:1fr 1fr}
+  .kpi:nth-child(3){border-left:none;padding-left:0}
+  article table{white-space:normal}
+}
+</style>
+<!-- 统一主题：构建时内联 -->
+<style>
+/* ============================================================================
+   Editorial · 全站统一主题（跨项目复用）
+   ----------------------------------------------------------------------------
+   参考：Stripe Press / 严肃财经媒体的数据版式
+   判决：衬线标题 + 暖纸底 + hairline 分隔 + 无框无影 + 砖红唯一强调
+
+   【使用方式】
+     在页面 head 末尾引用：link rel="stylesheet" href="themes/editorial.css"
+     （即排在页面基础 style **之后**，否则布局规则被基础样式覆盖，
+     会出现"配色生效、布局没生效"的半生效现象）
+     构建单文件时由 build_demo.py 内联替换。
+
+   【只改 tokens，不改结构】
+     结构（栅格、卡片布局）在页面基础样式里；本文件负责皮肤与排版。
+     新站点直接抄本文件，不要 fork 出第二份。
+
+   【核心 tokens】
+     底色  --bg #fbf9f4（暖纸）      --card #fffdf9      --card2 #f7f3ea
+     文字  --text #1a1714            --muted #5c554c     --sub #8c8478
+     分隔  --line #e3dccf            --line2 #efe9dd     （全部 1px hairline）
+     强调  --brand #9a3412（砖红）   --brand-soft #f8ede5 --brand-line #e6cebf
+     涨跌  --cheap #3f6a3c           --dear #9a3412
+     字体  --chart-font: Georgia / Times New Roman / Songti SC  ← 图表也跟随
+     形状  --radius: 0px             --shadow: none      （零圆角、零投影）
+
+   【本主题接管的组件】
+     header 底边        .logo h1 / .logo-badge          .hero h2（衬线 27px）
+     .kpis / .kpi       （无框、左 hairline 竖分）       .dist
+     .caliber           （透明底 + 左 3px 砖红）
+     .chip              （下划线条目式，选中砖红下划线）  .search input / .sel
+     .grid / .card      （三栏报纸式，底部 hairline）     .nm（衬线品名）
+     .badge             （透明底 + 1px 描边）            .price .n（衬线数字）
+     .qbars .dot        （圆点刻度，0% 也可见）
+     .tag               （透明底 + 1px 描边）
+     .modal / .mhd / .mkpi / .loc*                      .foot
+
+   【与样式相关的坑】
+     1) 选择器必须写 html[data-theme="light"], html[data-theme="dark"]
+        才有 (0,1,1) 特异性，压得过基础样式的 :root (0,1,0)。
+     2) 主题里的 <link> 若写在基础 <style> 之前，只会生效变量、不生效布局。
+     3) 图表颜色由页面读 CSS 变量（--brand/--line/--sub/--text/--line2），
+        所以换主题不必改 JS；新增图表时也照此办理。
+   ============================================================================ */
+html[data-theme="light"],
+html[data-theme="dark"] {
+  --radius: 0px;
+  --radius-sm: 0px;
+  --shadow: none;
+  --shadow-lg: none;
+  --bg: #fbf9f4;
+  --card: #fffdf9;
+  --card2: #f7f3ea;
+  --text: #1a1714;
+  --muted: #5c554c;
+  --sub: #8c8478;
+  --line: #e3dccf;
+  --line2: #efe9dd;
+  --brand: #9a3412;
+  --brand-soft: #f8ede5;
+  --brand-line: #e6cebf;
+  --cheap: #3f6a3c;
+  --cheap-soft: #eef3ec;
+  --dear: #9a3412;
+  --dear-soft: #f8ede5;
+  --warn: #92600a;
+  --warn-soft: #fbf3e2;
+  --warn-line: #e8d5ab;
+  --chart-font: Georgia, "Times New Roman", "Songti SC", "SimSun", serif;
+}
+
+/* 暗色token 必须单独定义：上面那个 combined 选择器给的是浅色值，
+   若不补这一块，会把浅色强加到 dark 主题上（表现为"点切换没反应"），
+   因为两者特异性相同、主题样式位置更靠后，会压住页面自带的 dark 块。 */
+html[data-theme="dark"] {
+  --bg: #14110e;
+  --card: #1a1613;
+  --card2: #201b17;
+  --text: #ece5dc;
+  --muted: #a89d90;
+  --sub: #7d7367;
+  --line: #332b24;
+  --line2: #271f1a;
+  --brand: #e08b5c;
+  --brand-soft: #2a1a12;
+  --brand-line: #4a2c1c;
+  --cheap: #7ba86f;
+  --cheap-soft: #12210f;
+  --dear: #e08b5c;
+  --dear-soft: #2a1a12;
+  --warn: #e0b35c;
+  --warn-soft: #2a2114;
+  --warn-line: #4a3a17;
+}
+
+body { font-size: 14px; }
+header { background: var(--bg); border-bottom: 1px solid var(--line); }
+.logo h1 { font-family: Georgia, "Times New Roman", "Songti SC", serif; font-size: 17px; font-weight: 500; }
+.logo-badge { background: transparent; color: var(--brand); border: 1px solid var(--brand-line); border-radius: 0; }
+
+.hero { grid-template-columns: 1.45fr .55fr; padding-top: 34px; }
+.hero h2 {
+  font-family: Georgia, "Times New Roman", "Songti SC", serif;
+  font-size: 27px; font-weight: 500; line-height: 1.34; letter-spacing: -.2px;
+}
+.hero h2 em { color: var(--brand); font-style: italic; }
+.hero .lead { font-size: 13.5px; line-height: 1.75; color: var(--muted); max-width: 58ch; }
+
+.kpis { gap: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 22px; }
+.kpi { border: none; border-radius: 0; background: transparent; padding: 14px 0 14px 0; box-shadow: none; }
+.kpi + .kpi { border-left: 1px solid var(--line); padding-left: 18px; }
+.kpi .k { font-size: 11px; letter-spacing: .04em; color: var(--sub); }
+.kpi .v {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 30px; font-weight: 400; letter-spacing: -.5px;
+}
+.kpi .s { font-size: 10.5px; }
+
+.dist { border: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; }
+.dist .t { font-size: 11px; letter-spacing: .04em; }
+
+.caliber { border-radius: 0; background: transparent; border: 1px solid var(--line); border-left: 3px solid var(--brand); color: var(--muted); }
+.caliber.ok { background: transparent; border-color: var(--line); border-left-color: var(--brand); color: var(--muted); }
+.caliber b { color: var(--text); }
+
+.toolbar { background: var(--bg); border-bottom: 1px solid var(--line); }
+.chip { border-radius: 0; border: none; border-bottom: 2px solid transparent; background: transparent; padding: 6px 8px; color: var(--muted); }
+.chip:hover { color: var(--text); border-color: var(--line); }
+.chip.on { background: transparent; border-bottom-color: var(--brand); color: var(--brand); font-weight: 600; }
+.chip .n { opacity: .55; }
+.search input, .sel { border-radius: 0; background: transparent; border: 1px solid var(--line); }
+
+/* 卡片改成报纸式竖列（hairline 分隔），避免四列网格的错位 */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 0 30px;
+  border-top: 1px solid var(--line);
+}
+.card {
+  border: none; border-radius: 0; border-bottom: 1px solid var(--line);
+  background: transparent; box-shadow: none;
+  padding: 17px 0 15px; display: block;
+}
+.card:hover { transform: none; box-shadow: none; background: var(--card2); }
+.card .edge { display: none; }
+.card .top { margin-bottom: 8px; }
+.card .top > .badge {
+  display: inline-block; margin-top: 6px; background: transparent;
+  border: 1px solid currentColor; border-radius: 0; padding: 0 5px; font-size: 9.5px; font-weight: 500;
+}
+.nm { font-family: Georgia, "Times New Roman", "Songti SC", serif; font-size: 17px; font-weight: 500; }
+.meta { font-size: 10.5px; }
+.price { margin-bottom: 2px; }
+.price .n { font-family: Georgia, "Times New Roman", serif; font-size: 22px; font-weight: 400; }
+.act { margin: 8px 0; font-size: 12px; }
+.act .m { font-weight: 700; }
+.qbars { margin: 0; padding: 8px 0 0; border-top: 1px solid var(--line2); gap: 4px; }
+.qb .l { width: 48px; font-size: 10px; }
+.qb .track { height: 2px; }
+.qb .dot { width: 7px; height: 7px; top: -3px; border-radius: 50%; border: none; }
+.tags { margin-top: 8px; justify-content: flex-start; }
+.tag { background: transparent; border: 1px solid var(--line); border-radius: 0; color: var(--sub); font-size: 9px; }
+
+.modal { border-radius: 0; border: 1px solid var(--line); background: var(--bg); }
+.mhd { border-bottom: 1px solid var(--line); background: var(--bg); }
+.mhd h3 { font-family: Georgia, "Times New Roman", serif; font-size: 21px; font-weight: 500; }
+.mkpi div { border-radius: 0; background: transparent; border: none; border-left: 1px solid var(--line); }
+.mkpi div:first-child { border-left: none; }
+.mkpi .v { font-family: Georgia, "Times New Roman", serif; font-size: 21px; font-weight: 400; }
+.locrow input { border-radius: 0; background: transparent; }
+.locrow button { border-radius: 0; }
+.locnote { border-radius: 0; border-left: 3px solid var(--warn); }
+.foot { border-top: 1px solid var(--line); }
+
+@media (max-width: 980px) {
+  .card { grid-template-columns: 1fr; gap: 8px; }
+  .tags { justify-content: flex-start; }
+}
+
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap hd">
+    <div class="logo">
+      <div class="mark">控</div>
+      <div>
+        <h1>内控专项检查智能体</h1>
+        <p>内部控制专项检查 · 立项到整改闭环</p>
+      </div>
+    </div>
+    <div class="hd-right">
+      <div class="stamp" id="stamp">v2.9.0 · 交付版</div>
+      <button class="icon-btn" id="themeBtn" title="切换深浅色">◐</button>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <section class="hero">
+    <div class="tagline">确定性优先</div>
+    <h2>不接大模型也能跑通，<em>每条结论都能回到原文</em>。</h2>
+    <p class="lead">
+      这份文档说明：做过什么、证明了什么、为什么停，以及还剩下什么值得复用。
+      不是复盘检讨，是一次可核验的结项。
+    </p>
+    <div class="kpis">
+      <div class="kpi"><div class="k">可复用 skill</div><div class="v">13</div><div class="s">全部就位</div></div>
+      <div class="kpi"><div class="k">代码模板</div><div class="v">31</div><div class="s">Worker / Astro / D1</div></div>
+      <div class="kpi"><div class="k">线上站页数</div><div class="v">26</div><div class="s">sitemap 健全</div></div>
+      <div class="kpi"><div class="k">7 天点击 / 收入</div><div class="v">0 / $0</div><div class="s">曝光 36 次</div></div>
+    </div>
+  </section>
+
+  <div class="layout">
+    <nav class="toc" id="toc"><div class="t">目录</div><a href="#sec-1">一、它解决什么问题</a>
+<a href="#sec-2">二、核心设计原则：确定性优先</a>
+<a href="#sec-3">三、它能做什么</a>
+<a class="lv3" href="#sec-4">缺陷认定的四态为什么重要</a>
+<a href="#sec-5">四、九个步骤的工作流</a>
+<a href="#sec-6">五、现场的样子</a>
+<a href="#sec-7">六、这次新增：访谈作业指导</a>
+<a href="#sec-8">七、技术方案</a>
+<a class="lv3" href="#sec-9">人机协同（HITL）</a>
+<a href="#sec-10">八、工程完成度（实测，非估算）</a>
+<a href="#sec-11">九、诚实边界</a>
+<a href="#sec-12">十、怎么用</a>
+<a href="#sec-13">一句话</a></nav>
+    <article id="doc"><h1>内控专项检查智能体 · 产品展示</h1>
+<blockquote>
+<p>面向会计师事务所、内审部门与中小企业合规岗位的<strong>内部控制专项检查智能体</strong>。
+对标真实专项检查工作流：立项 → 了解 → 风险识别 → 控制测试 → 缺陷认定 → 整改 → 验证 → 报告。
+版本 v2.9.0（交付版）· 56 次提交 · 801 条测试通过</p>
+</blockquote>
+<hr />
+<h2 id="sec-1">一、它解决什么问题</h2>
+<p>内控专项检查是<strong>重专业、重底稿、重留痕</strong>的活：一个上市公司年报内控审计，底稿动辄几百页，每条缺陷都要说清&quot;违反了哪条制度、哪份证据支撑、为什么定这个等级&quot;。</p>
+<p>这件事的三个痛点是：</p>
+<table>
+<thead>
+<tr>
+<th>痛点</th>
+<th>现状</th>
+<th>后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>口径不稳</strong></td>
+<td>换个人做，缺陷等级就不一样</td>
+<td>报告不可比、复核成本高</td>
+</tr>
+<tr>
+<td><strong>依据难溯</strong></td>
+<td>缺陷写了&quot;制度不完善&quot;，但说不清违反哪条</td>
+<td>被检查方一句&quot;哪条？&quot;就顶回来</td>
+</tr>
+<tr>
+<td><strong>留痕不全</strong></td>
+<td>访谈记录、测试底稿散在 Word 和邮件里</td>
+<td>复核时找不到、追责时说不清</td>
+</tr>
+</tbody>
+</table>
+<p><strong>这套系统把这三件事做成确定性代码</strong>：等级由规则算、依据指向制度原文、每一步留痕可回放。</p>
+<hr />
+<h2 id="sec-2">二、核心设计原则：确定性优先</h2>
+<blockquote>
+<p><strong>不接大模型也能完整跑通（<code>use_llm=False</code>）。</strong></p>
+</blockquote>
+<p>这是这个项目和&quot;AI 审计助手&quot;最本质的区别：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>普通 AI 审计工具</th>
+<th>本项目</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结论从哪来</td>
+<td>模型生成</td>
+<td><strong>规则引擎计算</strong>，可复算、可回放</td>
+</tr>
+<tr>
+<td>断网能用吗</td>
+<td>不能</td>
+<td><strong>能</strong>，主干不依赖外部模型</td>
+</tr>
+<tr>
+<td>能进 CI 吗</td>
+<td>很难</td>
+<td>能，801 条测试</td>
+</tr>
+<tr>
+<td>AI 的角色</td>
+<td>产生结论</td>
+<td><strong>只做语言组织与解释</strong>，不产生判定</td>
+</tr>
+</tbody>
+</table>
+<p>同样的原则也体现在&quot;不知道就不冒充&quot;：</p>
+<blockquote>
+<p>每条缺陷标注〔<strong>制度库原文可核验</strong>〕或〔<strong>制度库未收录，须核对原文</strong>〕。
+未收录的<strong>不冒充已核验</strong>。</p>
+</blockquote>
+<hr />
+<h2 id="sec-3">三、它能做什么</h2>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>检查域插件化</strong></td>
+<td><strong>18 个检查域插件、156 条检查规则</strong>，覆盖组织架构、人力薪酬、存货固资、合同、担保、研发、工程、财务报告、预算、外包、内部信息传递、销售与收款、资金与报销、税务、渠道与代理、投后管理、证照审查、通用控制（含 ITGC / 反舞弊）</td>
+</tr>
+<tr>
+<td><strong>权威依据</strong></td>
+<td>制度库 <strong>36 份</strong>：COSO 2013、《企业内部控制基本规范》、<strong>全套 18 项应用指引官方原文</strong>、《评价指引》、IIA 标准</td>
+</tr>
+<tr>
+<td><strong>缺陷认定</strong></td>
+<td>设计 / 运行 × 重大 / 重要 / 一般；问卷按<strong>四态</strong>作答（已建立且有效执行／有制度但执行不到位／未建立／不适用）</td>
+</tr>
+<tr>
+<td><strong>依据可回溯</strong></td>
+<td>每条缺陷标注〔原文可核验〕或〔未收录，须核对原文〕，不冒充</td>
+</tr>
+<tr>
+<td><strong>工作底稿</strong></td>
+<td>风险控制矩阵（RCM）、穿行测试底稿、抽样测试记录</td>
+</tr>
+<tr>
+<td><strong>整改闭环</strong></td>
+<td>整改建议（责任人/时限/控制目标）+ 验证台账 + 管理层回复函 + 跟踪台账</td>
+</tr>
+<tr>
+<td><strong>两期对比</strong></td>
+<td>已整改 / <strong>未复测</strong> / 新增 / 持续存在 / 等级变化 —— 严守「没查到 ≠ 已整改」</td>
+</tr>
+</tbody>
+</table>
+<h3 id="sec-4">缺陷认定的四态为什么重要</h3>
+<p>问卷答&quot;执行不到位&quot;时，判的是<strong>运行缺陷</strong>而不是设计缺陷——制度写了但没执行，和制度本身缺失，是两种完全不同的整改方向。</p>
+<p>答&quot;不适用&quot;的<strong>不计入覆盖率分母</strong>，但会逐条披露。定级口径（定量/定性）显式写在报告里，<strong>没有量化依据时绝不套用金额阈值</strong>。</p>
+<hr />
+<h2 id="sec-5">四、九个步骤的工作流</h2>
+<p>系统按真实专项检查流程串成 S0–S8，每一步都有明确产出物：</p>
+<table>
+<thead>
+<tr>
+<th>步</th>
+<th>环节</th>
+<th>产出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S0</td>
+<td>立项与范围</td>
+<td>检查方案、范围限制声明</td>
+</tr>
+<tr>
+<td>S1</td>
+<td>了解与资料</td>
+<td>资料清单、访谈提纲</td>
+</tr>
+<tr>
+<td>S2</td>
+<td>风险识别</td>
+<td>风险控制矩阵（RCM）</td>
+</tr>
+<tr>
+<td>S3</td>
+<td>控制测试</td>
+<td>穿行测试底稿、抽样记录</td>
+</tr>
+<tr>
+<td>S4</td>
+<td>缺陷认定</td>
+<td>缺陷认定表（含等级与依据）</td>
+</tr>
+<tr>
+<td>S5</td>
+<td>整改建议</td>
+<td>整改建议书（责任人/时限/控制目标）</td>
+</tr>
+<tr>
+<td>S6</td>
+<td>整改验证</td>
+<td>验证报告、管理层回复函</td>
+</tr>
+<tr>
+<td>S7</td>
+<td>检查报告</td>
+<td>专项检查报告（Word/PDF）</td>
+</tr>
+<tr>
+<td>S8</td>
+<td>从零建制度</td>
+<td>无内控体系的被检查方，可从零生成一套制度</td>
+</tr>
+</tbody>
+</table>
+<p><strong>17 类产出物</strong>都能单独导出，也能整份打包成 Word / PDF / Excel 台账。</p>
+<hr />
+<h2 id="sec-6">五、现场的样子</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><img src="screenshots/workbench.png" alt="工作台" /></td>
+<td><img src="screenshots/inspection.png" alt="检查结果" /></td>
+</tr>
+<tr>
+<td><strong>三栏工作台</strong>：左栏基础信息（含行业一键预填）、中栏检查进度、右栏产出物</td>
+<td><strong>检查结果</strong>：S0–S8 进度、17 类产出物、报告正文实时预览</td>
+</tr>
+</tbody>
+</table>
+<p><img src="screenshots/interview-guide.png" alt="访谈作业指导" /></p>
+<p><strong>访谈作业指导</strong>（本次新增）：怎么问、问谁、怎么记。可以在工作台随时调出、复制。</p>
+<hr />
+<h2 id="sec-7">六、这次新增：访谈作业指导</h2>
+<p>内控检查里最容易被做成形式主义的一步就是访谈——发个问卷下去填，等于什么也没做。</p>
+<p>所以补了一份<strong>可执行的访谈作业指导</strong>，写清了七件事：</p>
+<table>
+<thead>
+<tr>
+<th>节</th>
+<th>核心判断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>访谈的定位</strong></td>
+<td><strong>访谈不是结论来源，是线索来源。</strong> 证据效力：制度原文／系统留痕／原始单据 &gt; 访谈陈述</td>
+</tr>
+<tr>
+<td>访谈前准备</td>
+<td>先读材料再问人；按控制点定对象（批准人/执行人/复核人分开）；<strong>避免上级在场</strong>（回答会向&quot;制度应然&quot;收敛）</td>
+</tr>
+<tr>
+<td>按对象分关注点</td>
+<td>管理层看风险偏好、业务负责人看控制点理由、<strong>一线执行人看&quot;实际怎么操作&quot;</strong></td>
+</tr>
+<tr>
+<td>提问技术</td>
+<td>开放起手 → 具体追问 → 交叉验证；<strong>&quot;你们有没有做 XX&quot;必然得到&quot;有&quot;</strong>，要改成事实型四问</td>
+</tr>
+<tr>
+<td>&quot;答得好但可能不真&quot;的四个信号</td>
+<td>用词与制度原文一致 → 在背制度；只谈流程不谈人 → 回避；高频&quot;一般/原则上&quot; → 执行不确定；关键问题转他人 → 责任不清。<strong>出现任一信号，该控制点必须转文档验证，不得采信</strong></td>
+</tr>
+<tr>
+<td>记录规范</td>
+<td>必录要素、原话引用、区分&quot;对方陈述&quot;与&quot;审计人员判断&quot;</td>
+</tr>
+<tr>
+<td>四个常见误区</td>
+<td>当问卷发、只访谈负责人、用访谈替代穿行测试、诱导性提问</td>
+</tr>
+</tbody>
+</table>
+<p>它接在四个地方，不是躺在文档里：</p>
+<ol>
+<li><code>GET /api/interview/guide</code> —— <strong>不受 LLM 开关限制</strong>（现场要能随时翻）</li>
+<li>访谈提纲接口的响应里附带</li>
+<li>整份报告导出时作为<strong>附录</strong></li>
+<li>工作台右下角浮层入口，可读可复制</li>
+</ol>
+<hr />
+<h2 id="sec-8">七、技术方案</h2>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>选型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Web</td>
+<td>Flask 3.1 + Waitress</td>
+<td>单进程可跑，容器可部署</td>
+</tr>
+<tr>
+<td>编排</td>
+<td><strong>LangGraph 1.2.15</strong> + SQLite 检查点</td>
+<td>人机协同（HITL）逐项确认，状态可中断可恢复</td>
+</tr>
+<tr>
+<td>确定性引擎</td>
+<td>自研规则引擎</td>
+<td>18 域插件 + 156 条规则，纯 Python 可复算</td>
+</tr>
+<tr>
+<td>依据库</td>
+<td>36 份制度原文</td>
+<td>条款引用指向原文，未收录显式标注</td>
+</tr>
+<tr>
+<td>AI（可选）</td>
+<td>DeepSeek（OpenAI 兼容）</td>
+<td><strong>默认关闭</strong>；关闭时主干完整可用</td>
+</tr>
+<tr>
+<td>导出</td>
+<td>python-docx / openpyxl</td>
+<td>报告 Word/PDF、台账 Excel</td>
+</tr>
+<tr>
+<td>部署</td>
+<td>Docker + docker-compose</td>
+<td>见 DEPLOYMENT_GUIDE</td>
+</tr>
+</tbody>
+</table>
+<h3 id="sec-9">人机协同（HITL）</h3>
+<p>LangGraph 的检查点让它能在关键节点<strong>停下来等人确认</strong>：缺陷定级、整改建议、报告签署，每一步都可以人工逐项决策后再继续，中途关闭浏览器也能恢复。</p>
+<p>这不是&quot;AI 自动出报告&quot;，而是&quot;AI 把材料准备好，人做决定&quot;。</p>
+<hr />
+<h2 id="sec-10">八、工程完成度（实测，非估算）</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自动化测试</td>
+<td><strong>801 通过 / 2 跳过</strong>（含 678 个子测试）</td>
+</tr>
+<tr>
+<td>检查规则</td>
+<td>156 条（18 个检查域插件）</td>
+</tr>
+<tr>
+<td>制度库</td>
+<td>36 份权威原文</td>
+</tr>
+<tr>
+<td>页面</td>
+<td>单页工作台，30 个 API 路由</td>
+</tr>
+<tr>
+<td>源码模块</td>
+<td>18 个（collectors / evidence / exporters / graph / guardrails / knowledge / plugins / policy_radar / safety / workflow …）</td>
+</tr>
+<tr>
+<td>交付物</td>
+<td>便携安装包 v2.9.0、Docker 镜像、部署指南、验收单 28/28 PASS</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="sec-11">九、诚实边界</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>边界</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>AI 默认关闭</strong></td>
+<td><code>llm_enabled=false</code> 是默认值。演示与交付不依赖外部模型；开启才走 LLM 语言组织</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>LangGraph 未启用时降级</strong></td>
+<td>当前环境 <code>langgraph=false</code>，工作流退回同步执行，HITL 库 API 仍可用</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>制度库有新鲜度告警</strong></td>
+<td>政策库最后人工核对 2026-10-13，超过 60 天即提示&quot;须逐条核实官方最新规则&quot;。<strong>这个告警是特性，不是 bug</strong></td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>不是法律意见</strong></td>
+<td>输出是检查工作底稿与建议，不替代注册会计师的专业判断</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>分级阈值可配置</strong></td>
+<td>定量阈值集中在一处，随被检查方规模调整，报告里显式披露口径</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="sec-12">十、怎么用</h2>
+<pre><code class="language-bash"># 1. 建环境（首次一次）
+scripts\setup.bat
+
+# 2. 启动
+set PYTHONPATH=.
+python -m src.specialist_web      # 默认 http://127.0.0.1:8501
+
+# 3. 或用便携包
+#    dist/内控智能体便携包_v2.9.0.zip
+</code></pre>
+<p><strong>五分钟走一遍</strong>：填基础信息 → 点「一键预填」按行业带入 → 下一步走 S1–S8 → 在&quot;检查域/问卷&quot;按四态作答 → 看 S7 报告 → 导出 Word / Excel 台账。</p>
+<hr />
+<h2 id="sec-13">一句话</h2>
+<p><strong>内控检查的价值不在&quot;查出多少问题&quot;，而在&quot;每条结论都站得住、都能被复核&quot;。</strong></p>
+</article>
+  </div>
+
+  <div class="foot">
+    <div><b>来源</b>：本项目 4 个目录、38 份文档合并压缩；原始过程文档在仓库 <code>_归档/</code>，结论已进正文。</div>
+    <div><b>为什么公开</b>：结项记录本身是能力证据——能写下"为什么停"比"继续硬撑"难。线上站的真实数据来自站点自身披露（2026-06-30 源数据检查、2026-07-10 内部复盘）。</div>
+    <div><b>未做</b>：<code>aicodingpricing.com</code> 源码不在本机，页面外露的运营数据尚未撤除（清单见仓库内文件，属内部事项）。</div>
+  </div>
+</div>
+
+<script>
+/* 主题 */
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem('station-theme'); } catch (e) {}
+  if (!saved) saved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', saved);
+})();
+document.getElementById('themeBtn').onclick = function () {
+  var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', cur);
+  try { localStorage.setItem('station-theme', cur); } catch (e) {}
+};
+
+/* 当前小节高亮 */
+(function () {
+  var links = [].slice.call(document.querySelectorAll('nav.toc a'));
+  if (!links.length || !('IntersectionObserver' in window)) return;
+  var map = {};
+  links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+  var obs = new IntersectionObserver(function (entries) {
+    entries.forEach(function (en) {
+      if (!en.isIntersecting) return;
+      links.forEach(function (a) { a.classList.remove('on'); });
+      var a = map[en.target.id];
+      if (a) a.classList.add('on');
+    });
+  }, { rootMargin: '-70px 0px -70% 0px' });
+  document.querySelectorAll('article h2,article h3').forEach(function (h) { obs.observe(h); });
+})();
+</script>
+</body>
+</html>
